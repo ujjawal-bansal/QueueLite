@@ -9,27 +9,21 @@ import com.queuelite.exception.ApiException;
 import com.queuelite.model.Clinic;
 import com.queuelite.model.QueueState;
 import com.queuelite.model.Token;
-import com.queuelite.repository.TokenRepository;
 import com.queuelite.security.RateLimited;
 import com.queuelite.security.RateLimiter.Budget;
 import com.queuelite.security.StaffOnly;
-import com.queuelite.service.ClinicResolver;
+import com.queuelite.service.ClinicService;
 import com.queuelite.service.QueueRules;
 import com.queuelite.service.QueueService;
-import com.queuelite.service.ReminderService;
+import com.queuelite.service.TokenService;
 import com.queuelite.service.notification.Notifier;
 import com.queuelite.util.Requests;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.regex.Pattern;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -45,26 +39,23 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api")
 public class ClinicsController {
 
-    private static final Logger log = LoggerFactory.getLogger(ClinicsController.class);
     private static final Pattern TEN_DIGITS = Pattern.compile("^\\d{10}$");
     private static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() {};
 
     private final AppConfig config;
     private final QueueService queue;
-    private final TokenRepository tokens;
-    private final ClinicResolver clinics;
+    private final TokenService tokens;
+    private final ClinicService clinics;
     private final Notifier notifier;
-    private final ReminderService reminders;
     private final ObjectMapper json;
 
-    public ClinicsController(AppConfig config, QueueService queue, TokenRepository tokens, ClinicResolver clinics,
-                             Notifier notifier, ReminderService reminders, ObjectMapper json) {
+    public ClinicsController(AppConfig config, QueueService queue, TokenService tokens, ClinicService clinics,
+                             Notifier notifier, ObjectMapper json) {
         this.config = config;
         this.queue = queue;
         this.tokens = tokens;
         this.clinics = clinics;
         this.notifier = notifier;
-        this.reminders = reminders;
         this.json = json;
     }
 
@@ -163,14 +154,7 @@ public class ClinicsController {
         Clinic clinic = clinics.resolve(slug);
         QueueState state = queue.state(clinic, false);
 
-        // Already in the snapshot the whole waiting room shares, so reading it
-        // from there costs nothing. Only a link to another day's token needs
-        // its own lookup.
-        Token token = state.tokens().stream()
-                .filter(candidate -> candidate.id().equals(id))
-                .findFirst()
-                .or(() -> tokens.findById(clinic.id(), id))
-                .orElseThrow(() -> ApiException.notFound("Token not found"));
+        Token token = tokens.findForTracking(clinic, state, id);
 
         int ahead = QueueRules.countPatientsAhead(state.tokens(), token);
         Instant readyAt = token.isWaiting()
@@ -242,32 +226,12 @@ public class ClinicsController {
 
         Clinic clinic = clinics.resolve(slug);
 
-        // Issued here rather than by a stored function. Correctness under two
-        // entries landing together comes from the unique index on (clinic,
-        // day, number): a collision means somebody else took the number in
-        // between, so read again and take the next one. Five attempts covers
-        // any realistic collision at one front desk.
-        Token token = null;
-        for (int attempt = 0; token == null; attempt++) {
-            try {
-                token = tokens.insert(clinic.id(), queue.nextTokenNumber(clinic.id()), name, phone,
-                        queue.today(), queue.now());
-            } catch (DuplicateKeyException collision) {
-                if (attempt >= 4) {
-                    throw ApiException.badRequest("Could not allocate a token number. Please try again.");
-                }
-                log.warn("token number collided, taking the next attempt={}", attempt + 1);
-            }
-        }
-
-        queue.invalidate(clinic.id());
-        log.info("token issued tokenNumber={}", token.tokenNumber());
+        TokenService.IssuedToken issued = tokens.issue(clinic, name, phone);
+        Token token = issued.token();
 
         QueueState state = queue.state(clinic, true);
         int ahead = QueueRules.countPatientsAhead(state.tokens(), token);
         Instant readyAt = QueueRules.estimateReadyAt(ahead, state.minutesPerPatient(), queue.now());
-
-        boolean notified = notifier.notifyTokenIssued(phone, clinic.name(), token.tokenNumber(), clinic.slug(), token.id());
 
         Map<String, Object> data = json.convertValue(token, MAP);
         data.put("tracking_url", notifier.trackingUrl(clinic.slug(), token.id()));
@@ -276,11 +240,7 @@ public class ClinicsController {
         // Worth knowing at the counter, while the patient is still standing
         // there and can be told to come back tomorrow instead.
         data.put("estimate_after_closing", QueueRules.isAfterClosing(readyAt, clinic, queue.now()));
-        data.put("notified", notified && notifier.isWhatsAppEnabled());
-
-        // Someone joining an empty or nearly empty queue is immediately due
-        // their reminder.
-        reminders.runInBackground(clinic);
+        data.put("notified", issued.notified() && notifier.isWhatsAppEnabled());
 
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(data));
     }
@@ -290,13 +250,7 @@ public class ClinicsController {
     @RateLimited(Budget.WRITE)
     public ApiResponse<Token> callIn(@PathVariable String slug, @PathVariable String tokenId) {
         UUID id = Requests.uuid(tokenId, "Token not found");
-        Clinic clinic = clinics.resolve(slug);
-        Token token = callInById(clinic, id);
-
-        // Everyone behind just moved up one, which is what decides who is now
-        // due a reminder.
-        reminders.runInBackground(clinic);
-        return ApiResponse.ok(token);
+        return ApiResponse.ok(tokens.callIn(clinics.resolve(slug), id));
     }
 
     /**
@@ -307,13 +261,7 @@ public class ClinicsController {
     @StaffOnly
     @RateLimited(Budget.WRITE)
     public ApiResponse<Token> callNext(@PathVariable String slug) {
-        Clinic clinic = clinics.resolve(slug);
-        Token front = queue.nextWaiting(clinic.id())
-                .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "Nobody is waiting"));
-        Token token = callInById(clinic, front.id());
-
-        reminders.runInBackground(clinic);
-        return ApiResponse.ok(token);
+        return ApiResponse.ok(tokens.callNext(clinics.resolve(slug)));
     }
 
     /**
@@ -333,22 +281,7 @@ public class ClinicsController {
             throw ApiException.badRequest("places must be a whole number between 1 and 50");
         }
 
-        Clinic clinic = clinics.resolve(slug);
-        QueueState state = queue.state(clinic, true);
-        Token token = state.tokens().stream()
-                .filter(candidate -> candidate.id().equals(id))
-                .findFirst()
-                .orElseThrow(() -> ApiException.notFound("Token not found"));
-
-        Token updated = tokens.pushBack(clinic.id(), id,
-                        QueueRules.positionAfter(state.tokens(), token, places.intValue()))
-                .orElseThrow(() -> ApiException.notFound("Token not found"));
-
-        queue.invalidate(clinic.id());
-        log.info("token pushed back in the queue tokenNumber={} places={}", updated.tokenNumber(), places);
-
-        reminders.runInBackground(clinic);
-        return ApiResponse.ok(updated);
+        return ApiResponse.ok(tokens.pushBack(clinics.resolve(slug), id, places.intValue()));
     }
 
     @PatchMapping("/clinics/{slug}/tokens/{tokenId}/done")
@@ -378,34 +311,6 @@ public class ClinicsController {
 
     private ApiResponse<Token> setStatus(String slug, String tokenId, String status, String logMessage) {
         UUID id = Requests.uuid(tokenId, "Token not found");
-        Clinic clinic = clinics.resolve(slug);
-
-        Token token = tokens.setStatus(clinic.id(), id, status, queue.now())
-                .orElseThrow(() -> ApiException.notFound("Token not found"));
-
-        queue.invalidate(clinic.id());
-        log.info("{} tokenNumber={}", logMessage, token.tokenNumber());
-
-        // Finishing a visit or dropping a no-show pulls everyone behind forward.
-        reminders.runInBackground(clinic);
-        return ApiResponse.ok(token);
+        return ApiResponse.ok(tokens.setStatus(clinics.resolve(slug), id, status, logMessage));
     }
-
-    /** Moves a token to in_progress, closing out whoever was being seen. */
-    private Token callInById(Clinic clinic, UUID tokenId) {
-        // Confirm the token belongs to this clinic before closing anyone out, so
-        // a bad id cannot end the visit of whoever is currently being seen.
-        if (tokens.findById(clinic.id(), tokenId).isEmpty()) {
-            throw ApiException.notFound("Token not found");
-        }
-
-        Token token = tokens.callIn(clinic.id(), tokenId, queue.today(), queue.now())
-                .filter(found -> Objects.nonNull(found.id()))
-                .orElseThrow(() -> ApiException.notFound("Token not found"));
-
-        queue.invalidate(clinic.id());
-        log.info("token called in tokenNumber={}", token.tokenNumber());
-        return token;
-    }
-
 }
