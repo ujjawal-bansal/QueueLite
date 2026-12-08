@@ -1,6 +1,5 @@
 package com.queuelite.repository;
 
-import com.queuelite.model.Clinic;
 import com.queuelite.model.Token;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
@@ -19,7 +18,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Every SQL statement the API runs against {@code clinics} and {@code tokens}.
+ * Every SQL statement the API runs against {@code tokens}.
  *
  * Plain SQL over JDBC: the queries are few, and seeing them as written is
  * worth more here than an ORM's convenience.
@@ -45,31 +44,12 @@ public class TokenRepository {
             timestamp(rs, "heads_up_sent_at"),
             timestamp(rs, "turn_notified_at"));
 
-    private static final RowMapper<Clinic> CLINIC = (rs, row) -> new Clinic(
-            rs.getObject("id", UUID.class),
-            rs.getString("name"),
-            rs.getString("slug"),
-            rs.getString("doctor_name"),
-            rs.getString("address"),
-            rs.getString("phone"),
-            rs.getString("maps_url"),
-            rs.getString("opens_at"),
-            rs.getString("closes_at"),
-            (Integer) rs.getObject("avg_consult_minutes"));
-
     private final JdbcClient jdbc;
     /** How many times today's queue was read from the database; the tests watch it. */
     private final AtomicInteger todayReads = new AtomicInteger();
 
     public TokenRepository(JdbcClient jdbc) {
         this.jdbc = jdbc;
-    }
-
-    public Optional<Clinic> findClinicBySlug(String slug) {
-        return jdbc.sql("select * from clinics where slug = :slug")
-                .param("slug", slug)
-                .query(CLINIC)
-                .optional();
     }
 
     /**

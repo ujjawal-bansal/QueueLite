@@ -2,8 +2,9 @@ package com.queuelite.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.queuelite.controller.WhatsAppWebhookController;
 import com.queuelite.model.Clinic;
+import com.queuelite.service.ClinicService;
+import com.queuelite.service.WhatsAppBotService;
 import com.queuelite.support.Api;
 import com.queuelite.support.ApiTestBase;
 import com.queuelite.support.TestDatabase;
@@ -23,7 +24,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 class WhatsAppWebhookTest extends ApiTestBase {
 
     @Autowired
-    WhatsAppWebhookController webhook;
+    WhatsAppBotService webhook;
+
+    @Autowired
+    ClinicService clinics;
 
     private Api staff;
     private Clinic clinic;
@@ -32,7 +36,7 @@ class WhatsAppWebhookTest extends ApiTestBase {
     void freshDay() {
         resetDay();
         staff = signedIn();
-        clinic = queue.findClinic(TestDatabase.CLINIC_SLUG).orElseThrow();
+        clinic = clinics.find(TestDatabase.CLINIC_SLUG).orElseThrow();
     }
 
     @Test

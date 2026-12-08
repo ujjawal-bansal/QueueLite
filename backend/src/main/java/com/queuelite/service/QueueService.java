@@ -64,10 +64,6 @@ public class QueueService {
         this.clock = clock;
     }
 
-    public Optional<Clinic> findClinic(String slug) {
-        return tokens.findClinicBySlug(slug);
-    }
-
     public Instant now() {
         return clock.instant();
     }

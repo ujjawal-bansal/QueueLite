@@ -2,7 +2,7 @@ package com.queuelite.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.queuelite.controller.WhatsAppWebhookController;
+import com.queuelite.service.WhatsAppBotService;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import javax.crypto.Mac;
@@ -42,22 +42,22 @@ class WhatsAppTest {
     @Test
     void aCorrectlySignedPayloadIsAccepted() throws Exception {
         String body = "{\"entry\":[]}";
-        assertThat(WhatsAppWebhookController.hasValidSignature(sign(body, "s3cret"),
+        assertThat(WhatsAppBotService.hasValidSignature(sign(body, "s3cret"),
                 body.getBytes(StandardCharsets.UTF_8), "s3cret")).isTrue();
     }
 
     @Test
     void aPayloadSignedWithTheWrongSecretOrTamperedWithIsRejected() throws Exception {
         String body = "{\"entry\":[]}";
-        assertThat(WhatsAppWebhookController.hasValidSignature(sign(body, "other"),
+        assertThat(WhatsAppBotService.hasValidSignature(sign(body, "other"),
                 body.getBytes(StandardCharsets.UTF_8), "s3cret")).isFalse();
-        assertThat(WhatsAppWebhookController.hasValidSignature(sign(body, "s3cret"),
+        assertThat(WhatsAppBotService.hasValidSignature(sign(body, "s3cret"),
                 "{\"entry\":[1]}".getBytes(StandardCharsets.UTF_8), "s3cret")).isFalse();
     }
 
     @Test
     void aMissingSignatureOrBodyIsRejected() {
-        assertThat(WhatsAppWebhookController.hasValidSignature(null, new byte[0], "s3cret")).isFalse();
-        assertThat(WhatsAppWebhookController.hasValidSignature("sha256=00", null, "s3cret")).isFalse();
+        assertThat(WhatsAppBotService.hasValidSignature(null, new byte[0], "s3cret")).isFalse();
+        assertThat(WhatsAppBotService.hasValidSignature("sha256=00", null, "s3cret")).isFalse();
     }
 }
