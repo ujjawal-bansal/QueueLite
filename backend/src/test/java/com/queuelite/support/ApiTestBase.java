@@ -1,9 +1,9 @@
 package com.queuelite.support;
 
-import com.queuelite.auth.Scrypt;
-import com.queuelite.queue.QueueService;
-import com.queuelite.queue.TokenRepository;
-import com.queuelite.web.RateLimiter;
+import com.queuelite.repository.TokenRepository;
+import com.queuelite.security.RateLimiter;
+import com.queuelite.security.Scrypt;
+import com.queuelite.service.QueueService;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;

@@ -93,6 +93,42 @@ API, which connects to Postgres server-side. Vercel rewrites `/api/*` to Render,
 the browser makes same-origin requests: no CORS preflight to get wrong, and the
 staff session cookie is first-party.
 
+### Code layout
+
+The backend is layered MVC. A request goes controller → service →
+repository, and each layer only calls the one below it.
+
+```
+backend/src/main/java/com/queuelite/
+  controller/    HTTP endpoints. Parse and validate input, call a service,
+                 shape the JSON response. No SQL, no business rules.
+  service/       Business logic: the queue snapshot, issuing and calling
+                 tokens, follow-ups, reminders, auth, the WhatsApp bot.
+                 QueueRules holds the pure ordering and estimate maths.
+    notification/  Notifier and its WhatsApp-backed implementation
+  repository/    Every SQL statement, one class per table (plain JDBC)
+  model/         Records for the domain: Token, Clinic, FollowUp, QueueState
+  dto/           Response envelope (ApiResponse)
+  exception/     ApiException and the global handler that renders it
+  security/      Staff guard, rate limiting, scrypt hashing
+  filter/        Servlet filters: security headers, request logging
+  client/        Outbound HTTP clients (WhatsApp Cloud API)
+  config/        Environment config, Spring beans, CORS and interceptors
+  util/          IST time helpers, request parsing helpers
+  cli/           One-off command line tools (hash a passcode, etc.)
+
+backend/src/test/java/com/queuelite/
+  integration/   Full-app tests over HTTP against a real Postgres
+  support/       Test harness (embedded DB, fake clock, recording notifier)
+  …              Unit tests sit in the same package as the class they cover
+
+frontend/src/
+  pages/         One component per route (the views)
+  components/    Shared UI pieces
+  api/           Every call to the backend goes through queue.js
+  lib/           Pure logic shared by pages, covered by frontend/tests
+```
+
 ### Load, and why the snapshot exists
 
 A hundred open tracking pages polling every nine seconds is roughly 700
@@ -307,7 +343,7 @@ queue_heads_up
 ```
 
 Variable order is what the code sends; changing it means changing
-`backend/src/main/java/com/queuelite/notifier/MessagingNotifier.java`.
+`backend/src/main/java/com/queuelite/service/notification/MessagingNotifier.java`.
 
 **Leave `WHATSAPP_TEMPLATE_HEADS_UP` empty until its template is approved.**
 The heads-up then stays off rather than failing on every send, and nobody is
