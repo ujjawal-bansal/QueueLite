@@ -1,6 +1,6 @@
 package com.queuelite.cli;
 
-import com.queuelite.auth.Scrypt;
+import com.queuelite.security.Scrypt;
 import java.io.Console;
 import java.io.IOException;
 import java.net.URI;
