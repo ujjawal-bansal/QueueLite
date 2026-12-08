@@ -1,6 +1,6 @@
 package com.queuelite.support;
 
-import com.queuelite.notifier.Notifier;
+import com.queuelite.service.notification.Notifier;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
