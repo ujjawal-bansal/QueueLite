@@ -7,7 +7,7 @@ Work starts at ef282ea on main. All fixtures under tests/browser are synthetic. 
 - [x] Inspect public routes, sign-in gate, Spring controllers, session cookie, retries, notifications, queue order and IST clock. Capture baseline build and run 31 unit tests.
 - [x] Shared layout, typography, status and dialog components
 - [x] Reception, registration, QR and missed visits
-- [ ] Public board and patient tracker
+- [x] Public board and patient tracker
 - [ ] Clinic home, access, report and follow-up pages
 - [ ] Verify screenshots, flows, bundle, accessibility and narrow screens
 
