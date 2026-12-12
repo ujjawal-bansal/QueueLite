@@ -1,0 +1,50 @@
+.home-page{width:min(1040px,100% - 40px);margin:auto;display:flex;min-height:90svh;flex-direction:column}
+.home-header,.home-ticket,.staff-entry,.tip{display:flex;align-items:center}
+.home-header{padding:26px 0;border-bottom:1px solid var(--border);justify-content:space-between;gap:14px}
+.staff-entry{gap:8px;min-height:44px;text-decoration:none;font-size:.96rem;font-weight:600}
+.staff-entry:hover{text-decoration:underline}
+.home-page main{width:100%;margin:auto;padding:40px 0}
+.home-ticket{overflow:hidden;align-items:stretch;box-shadow:0 8px 24px #14384108;border-radius:20px}
+.home-ticket section{display:flex;flex-direction:column;align-items:stretch;justify-content:center;flex:1;padding:clamp(26px,4.3vw,58px)}
+.practice .identity{display:block}
+.practice .identity svg{height:56px;width:auto;margin-left:-8px}
+.practice h1{font-size:clamp(1.6rem,3vw,2.4rem);margin:12px 0 6px}
+.practice .identity p{font-size:1.08rem}
+.practice .contact{border-top:1px solid var(--line);padding-top:26px;margin-top:26px;gap:16px}
+.welcome{background:var(--navy);color:#fff;position:relative}
+.welcome h2{font-size:clamp(1.75rem,2.8vw,2.3rem);margin:22px 0 14px}
+.welcome p{color:#d7e6e8;line-height:1.65}
+.welcome .eyebrow{color:var(--mint)}
+.welcome .primary-button{background:var(--mint);color:var(--navy);justify-content:space-between;font-size:1rem;min-height:52px;margin-top:28px}
+.welcome .primary-button:hover{background:#b3f6e0}
+.tip{border-top:1px dashed #ffffff54;padding-top:24px;margin-top:32px;gap:12px;font-size:.93rem;align-items:start}
+.tip svg{margin-top:3px}
+.login-card{display:grid;gap:16px;padding:clamp(20px,4vw,32px)}
+.login-card form,.recovery-panel{display:grid;gap:16px}
+.login-card .identity,.recovery-panel{border-bottom:1px solid var(--line);padding-bottom:22px}
+.login-card form .primary-button{min-height:48px}
+.login-card .link-button{justify-self:center}
+.login-card p{font-size:.96rem}
+.login-card .form-error{color:var(--red)}
+.login-page .login-card{border-top:4px solid var(--teal)}
+@media(max-width:780px){
+ .home-page{width:min(530px,100% - 28px)}
+ .home-page main{padding:20px 0}
+ .home-ticket{flex-direction:column}
+ .home-ticket section{padding:22px}
+ .home-header{padding:10px 0}
+ .practice .identity{display:flex}
+ .practice .identity svg{height:40px}
+ .practice h1{font-size:1.35rem;margin:0}
+ .practice .identity p{font-size:.94rem}
+ .practice .contact{gap:10px;margin-top:15px;padding-top:16px}
+ .staff-entry{font-size:.88rem;gap:6px}
+ .staff-entry svg:last-child{display:none}
+ .welcome h2{margin:12px 0}
+ .welcome .primary-button,.tip{margin-top:20px}
+ .tip{padding-top:16px}
+}
+@media(max-width:360px){
+ .home-ticket section{padding:16px}
+ .staff-entry svg{display:none}
+}
