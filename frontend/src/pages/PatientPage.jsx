@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { getTokenStatus } from '../api/queue'
-import ClinicMark, { ClinicWordmark } from '../components/ClinicMark'
+import {Languages, RefreshCw} from 'lucide-react'
+import {Brand,Contact,Identity,Loading,Notice} from '../components/UI'
+import {messages,patientView} from '../lib/patient'
+import '../styles/patient.css'
 import { formatClock } from '../lib/datetime'
 
 // Once a visit ends nothing about it can change, so polling on is pure waste -
@@ -33,79 +36,9 @@ function getPollIntervalMs(status, patientsAhead) {
   return 120000
 }
 
-const STATUS_LABELS = {
-  waiting: 'Waiting',
-  in_progress: 'Your turn',
-  done: 'Completed',
-  no_show: 'Marked no show',
-}
-
-// The patient's own name, trimmed to the first word. "Dear Ujjawal" reads like
-// the clinic talking to a person; "Dear Ujjawal Bansal" reads like a form.
-function firstName(fullName) {
-  return String(fullName || '').trim().split(/\s+/)[0] || ''
-}
-
-function getHeadline(status, patientsAhead, patientName) {
-  const dear = patientName ? `Dear ${firstName(patientName)}, ` : ''
-  const sentence = (text) =>
-    dear ? dear + text.charAt(0).toLowerCase() + text.slice(1) : text
-
-  if (status === 'in_progress') {
-    return sentence("It's your turn, please go in")
-  }
-
-  if (status === 'done') {
-    return sentence('Your visit is complete')
-  }
-
-  if (status === 'no_show') {
-    return sentence('You were marked as a no show')
-  }
-
-  if (patientsAhead === 0) {
-    return sentence("You're next")
-  }
-
-  return `${dear}${patientsAhead} ${
-    patientsAhead === 1 ? 'patient is' : 'patients are'
-  } ahead of you`
-}
-
-function getSubtext(status, patientsAhead, readyAt, afterClosing) {
-  if (status === 'in_progress') {
-    return 'The doctor is ready to see you now.'
-  }
-
-  if (status === 'done') {
-    return 'Thanks for visiting. You can close this page.'
-  }
-
-  if (status === 'no_show') {
-    return 'Please check with the front desk to rejoin the queue.'
-  }
-
-  if (patientsAhead === 0) {
-    return 'Please stay close by. You will be called shortly.'
-  }
-
-  // The estimate has run past closing time. Quoting the clock time would be
-  // both wrong and reassuring, which is the worst combination.
-  if (afterClosing) {
-    return 'There are more patients ahead than we usually see before closing. Please check with the front desk about today.'
-  }
-
-  // A clock time is the only form of this a patient can act on: it answers
-  // "can I go and eat first", which a minute count does not.
-  if (readyAt) {
-    return `Your turn is expected around ${readyAt}. This updates as the queue moves.`
-  }
-
-  return 'This page updates as the queue moves.'
-}
-
 function PatientPage() {
   const { slug, tokenId } = useParams()
+  const [language,setLanguage]=useState('en')
   const mountedRef = useRef(false)
   const [status, setStatus] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
@@ -133,7 +66,7 @@ function PatientPage() {
         setLoadError('')
       } catch (error) {
         if (mountedRef.current) {
-          setLoadError(error.message)
+          setLoadError(error.status||'offline')
         }
       } finally {
         if (mountedRef.current && !silent) {
@@ -188,113 +121,42 @@ function PatientPage() {
     }
   }, [loadStatus])
 
-  if (isLoading) {
-    return (
-      <main className="patient-page">
-        <p className="empty-state">Loading your token...</p>
-      </main>
-    )
-  }
-
-  if (loadError) {
-    return (
-      <main className="patient-page">
-        <p className="error-banner">{loadError}</p>
-        <button
-          type="button"
-          className="primary-button"
-          onClick={() => loadStatus()}
-        >
-          Try Again
-        </button>
-      </main>
-    )
-  }
-
-  if (!status) {
-    return (
-      <main className="patient-page">
-        <p className="empty-state">Token not found</p>
-      </main>
-    )
-  }
-
-  const { token, clinic, current_token_number: currentTokenNumber } = status
-  const patientsAhead = status.patients_ahead || 0
-  const isActive = token.status === 'waiting' || token.status === 'in_progress'
-  const readyAt = formatClock(status.estimated_ready_at)
-  const afterClosing = Boolean(status.estimate_after_closing)
-
-  return (
-    <main className={`patient-page status-${token.status}`}>
-      <header className="clinic-header">
-        <div className="clinic-identity">
-          <ClinicMark />
-          <div>
-            <h1><ClinicWordmark name={clinic?.name || 'Clinic'} /></h1>
-            {clinic?.doctor_name ? <p>{clinic.doctor_name}</p> : null}
-          </div>
-        </div>
-      </header>
-
-      <section className="my-token" aria-live="polite">
-        <p>Your Token</p>
-        <strong>#{token.token_number}</strong>
-        <span className={`status-pill status-pill-${token.status}`}>
-          {STATUS_LABELS[token.status] || token.status}
-        </span>
+const t=messages[language]
+  const other=language==='en'?'hi':'en'
+  const {clinic,token}=status||{}
+  const waiting=token?.status==='waiting'
+  const active=waiting||token?.status==='in_progress'
+  const person=token?.patient_name?.trim().split(/\s+/)[0]
+  const view=token && patientView(status,language,formatClock(status.estimated_ready_at))
+  const stale=Boolean(loadError)
+  return <main className="patient-page" lang={language}>
+    <header>
+      {clinic?<Identity name={clinic.name||t.clinic} doctor={clinic.doctor_name}/>:<Brand/>}
+      <button className="language" lang={other} onClick={()=>setLanguage(other)}><Languages/>{t.language}</button>
+    </header>
+    {isLoading && !token && <Loading hint={t.wait}>{t.loading}</Loading>}
+    {(stale || (!isLoading && !token)) && <Notice label={t.retry} retry={()=>loadStatus({silent:!!token})}>
+      {token?t.stale:loadError===404||!loadError?t.missing:t.offline}
+    </Notice>}
+    {token && <div className="ticket panel" aria-live="polite">
+      <section className="my-token">
+        <div><p>{t.token}</p><strong>#{token.token_number}</strong></div>
+        {!stale && <span className={`status-pill status-pill-${token.status}`}>{t[token.status]}</span>}
       </section>
-
-      <section className="patient-status" aria-live="polite">
-        <h2>{getHeadline(token.status, patientsAhead, token.patient_name)}</h2>
-        <p>{getSubtext(token.status, patientsAhead, readyAt, afterClosing)}</p>
-      </section>
-
-      {isActive ? (
-        <section className="queue-facts">
-          <div>
-            <p>Now Serving</p>
-            <strong>
-              {currentTokenNumber ? `#${currentTokenNumber}` : 'Not started'}
-            </strong>
-          </div>
-          <div>
-            <p>Ahead of You</p>
-            <strong>{patientsAhead}</strong>
-          </div>
-          <div>
-            <p>Expected</p>
-            <strong>{afterClosing ? 'Ask desk' : readyAt || 'Soon'}</strong>
-          </div>
+      {!stale && <>
+        <section className="advice">
+          {person && <p>{t.hello(person)}</p>}
+          <h2>{view.title}</h2>
+          <p>{view.note}</p>
         </section>
-      ) : null}
-
-      {clinic?.address || clinic?.phone ? (
-        <section className="clinic-contact">
-          {clinic.address ? <p className="clinic-address">{clinic.address}</p> : null}
-          <div className="contact-actions">
-            {clinic.phone ? (
-              <a className="contact-link" href={`tel:${clinic.phone}`}>
-                Call Clinic
-              </a>
-            ) : null}
-            {clinic.maps_url ? (
-              <a
-                className="contact-link"
-                href={clinic.maps_url}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Directions
-              </a>
-            ) : null}
-          </div>
-        </section>
-      ) : null}
-
-      <p className="patient-footer">This page updates automatically.</p>
-    </main>
-  )
+        {waiting && <dl className="facts">
+          <div><dt>{t.now}</dt><dd>{status.current_token_number?`#${status.current_token_number}`:'—'}</dd></div>
+          <div><dt>{t.estimate}</dt><dd>{view.time}</dd></div>
+        </dl>}
+      </>}
+    </div>}
+    {active && !stale && <p className="automatic"><RefreshCw size={15}/>{t.auto}</p>}
+    <Contact clinic={clinic} call={t.call} directions={t.directions}/>
+  </main>
 }
-
 export default PatientPage
