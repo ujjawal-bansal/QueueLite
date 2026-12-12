@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getSession, login, recoverAccess } from '../api/queue'
-import {useParams} from 'react-router-dom'
-import {Brand,Identity,Loading,Notice} from './UI'
+import { useParams } from 'react-router-dom'
+import { Brand, Identity, Loading, Notice } from './UI'
 
 /**
  * Gates the staff dashboard. The session itself lives in an httpOnly cookie the
  * page cannot read, so the only way to know whether we are signed in is to ask.
  */
 function RequireStaff({ children }) {
-  const {slug}=useParams()
+  const { slug } = useParams()
   const mountedRef = useRef(false)
   const [state, setState] = useState('checking')
   const [session, setSession] = useState(null)
@@ -31,7 +31,7 @@ function RequireStaff({ children }) {
       }
     } catch (reason) {
       if (mountedRef.current) {
-        setState(reason.status===401 || reason.status===403?'signed-out':'offline')
+        setState(reason.status === 401 || reason.status === 403 ? 'signed-out' : 'offline')
       }
     }
   }, [])
@@ -119,7 +119,20 @@ function RequireStaff({ children }) {
     )
   }
 
-  if (state === 'offline') return <main className="center-page"><Brand/><Notice retry={()=>{setState('checking');check()}}>Couldn’t check your session. Check the connection before signing in.</Notice></main>
+  if (state === 'offline')
+    return (
+      <main className="center-page">
+        <Brand />
+        <Notice
+          retry={() => {
+            setState('checking')
+            check()
+          }}
+        >
+          Couldn’t check your session. Check the connection before signing in.
+        </Notice>
+      </main>
+    )
 
   if (state === 'signed-in') {
     // Signed in on the break-glass code. Said on every page, every time, until
@@ -129,8 +142,8 @@ function RequireStaff({ children }) {
       return (
         <>
           <p className="recovery-banner" role="status">
-            Signed in with the recovery code. Reset the staff passcode when the
-            clinic quietens down.
+            Signed in with the recovery code. Reset the staff passcode when the clinic quietens
+            down.
           </p>
           {children}
         </>
@@ -142,41 +155,57 @@ function RequireStaff({ children }) {
 
   return (
     <main className="login-page">
-      <Brand/>
+      <Brand />
       <div className="login-card">
-        <Identity name={slug.split('-').map(word=>word.charAt(0).toUpperCase()+word.slice(1)).join(' ')} doctor="Staff access"/>
-        {!showRecovery && <>
-        <h2>Sign in to the front desk</h2>
-        <form onSubmit={handleSubmit} noValidate>
-          <label>
-            <span>Passcode</span>
-            <input
-              type="password"
-              value={passcode}
-              onChange={(event) => {
-                setPasscode(event.target.value)
-                setError('')
-              }}
-              autoComplete="current-password"
-              autoFocus
-              aria-invalid={Boolean(error)} aria-describedby={error?"access-error":undefined}
-            />
-          </label>
+        <Identity
+          name={slug
+            .split('-')
+            .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+            .join(' ')}
+          doctor="Staff access"
+        />
+        {!showRecovery && (
+          <>
+            <h2>Sign in to the front desk</h2>
+            <form onSubmit={handleSubmit} noValidate>
+              <label>
+                <span>Passcode</span>
+                <input
+                  type="password"
+                  value={passcode}
+                  onChange={(event) => {
+                    setPasscode(event.target.value)
+                    setError('')
+                  }}
+                  autoComplete="current-password"
+                  autoFocus
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={error ? 'access-error' : undefined}
+                />
+              </label>
 
-          {error ? <p role="alert" id="access-error" className="form-error">{error}</p> : null}
+              {error ? (
+                <p role="alert" id="access-error" className="form-error">
+                  {error}
+                </p>
+              ) : null}
 
-          <button type="submit" className="primary-button" disabled={isSubmitting}>
-            {isSubmitting ? 'Signing in...' : 'Sign In'}
-          </button>
-        </form>
-
-        </>}
+              <button type="submit" className="primary-button" disabled={isSubmitting}>
+                {isSubmitting ? 'Signing in...' : 'Sign In'}
+              </button>
+            </form>
+          </>
+        )}
         {/* Forgetting the passcode used to be a dead end mid-clinic. */}
         {!showRecovery ? (
           <button
             type="button"
             className="link-button"
-            disabled={isSubmitting} onClick={() => {setPasscode("");setShowRecovery(true)}}
+            disabled={isSubmitting}
+            onClick={() => {
+              setPasscode('')
+              setShowRecovery(true)
+            }}
           >
             Forgot the passcode?
           </button>
@@ -186,16 +215,16 @@ function RequireStaff({ children }) {
               <>
                 <h2>No recovery code is set up</h2>
                 <p>
-                  Contact the clinic administrator to reset the staff passcode and set up a recovery code.
+                  Contact the clinic administrator to reset the staff passcode and set up a
+                  recovery code.
                 </p>
               </>
             ) : (
               <>
                 <h2>Use the recovery code</h2>
                 <p>
-                  The printed code kept at the desk. It signs you in once so the
-                  clinic can keep running, but the passcode still needs resetting
-                  afterwards.
+                  The printed code kept at the desk. It signs you in once so the clinic can keep
+                  running, but the passcode still needs resetting afterwards.
                 </p>
 
                 <form onSubmit={handleRecover} noValidate>
@@ -208,20 +237,19 @@ function RequireStaff({ children }) {
                         setRecoveryCode(event.target.value)
                         setRecoveryError('')
                       }}
-                      autoFocus autoComplete="one-time-code"
+                      autoFocus
+                      autoComplete="one-time-code"
                       aria-invalid={Boolean(recoveryError)}
                     />
                   </label>
 
                   {recoveryError ? (
-                    <p role="alert" className="form-error">{recoveryError}</p>
+                    <p role="alert" className="form-error">
+                      {recoveryError}
+                    </p>
                   ) : null}
 
-                  <button
-                    type="submit"
-                    className="secondary-button"
-                    disabled={isRecovering}
-                  >
+                  <button type="submit" className="secondary-button" disabled={isRecovering}>
                     {isRecovering ? 'Checking...' : 'Sign In With Recovery Code'}
                   </button>
                 </form>
@@ -231,7 +259,11 @@ function RequireStaff({ children }) {
             <button
               type="button"
               className="link-button"
-              disabled={isRecovering} onClick={() => {setRecoveryCode("");setShowRecovery(false)}}
+              disabled={isRecovering}
+              onClick={() => {
+                setRecoveryCode('')
+                setShowRecovery(false)
+              }}
             >
               Back to passcode
             </button>

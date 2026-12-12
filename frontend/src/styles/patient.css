@@ -1,33 +1,144 @@
-.patient-page{width:min(100% - 32px,500px);margin:auto;padding:clamp(18px,4vh,40px) 0}
-.patient-page header,.my-token,.automatic{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.patient-page header{margin-bottom:22px}
-.patient-page .identity{gap:6px}
-.language{flex:none;padding:8px 11px;color:var(--teal);font-weight:600}
-.ticket{overflow:hidden}
-.patient-page .notice{margin-bottom:16px}
-.my-token{background:var(--navy);padding:22px var(--pad);flex-wrap:wrap}
-.my-token p{font-size:1rem;font-weight:550;color:#def2f0;margin-bottom:4px}
-.my-token strong{display:block;color:white;font-size:clamp(3rem,16vw,5rem);line-height:1.08;letter-spacing:-.05em}
-.my-token .status-pill{font-size:.925rem;padding:6px 14px;color:var(--ink);background:var(--mint)}
-.my-token .status-pill-no_show{background:var(--sand)}
-.advice{padding:var(--pad)}
-.advice h2{font-size:clamp(1.35rem,6vw,1.7rem);margin:4px 0 10px}
-.advice p{font-size:1.045rem}
-.advice p:first-child{color:var(--teal);font-weight:650;font-size:1rem}
-.facts{display:grid;grid-template-columns:1fr 1fr;padding:20px 0;position:relative;border-top:2px dashed var(--border)}
-.facts::before,.facts::after{content:"";width:18px;height:18px;border:1px solid var(--border);background:var(--canvas);border-radius:50%;position:absolute;top:-11px}
-.facts::before{left:-11px}.facts::after{right:-11px}
-.facts div{padding-inline:8px;text-align:center}
-.facts div+div{border-left:1px solid var(--border)}
-.facts dt{color:var(--muted);font-size:.935rem}
-.facts dd{font-size:clamp(1.18rem,5vw,1.5rem);font-weight:720;margin-top:3px}
-.automatic{justify-content:center;font-size:.92rem;margin-top:16px;gap:7px}
-.patient-page .contact{margin:24px 0 0}
-.patient-page .contact-links a{font-size:1rem;min-height:50px}
-.patient-page:lang(hi) h2{letter-spacing:0;line-height:1.5}
-@media(max-width:370px){
- .language svg{display:none}
- .patient-page .identity svg{width:26px}
- .patient-page .identity h1{font-size:1.08rem}
- .my-token .status-pill{padding:6px 9px}
+.patient-page {
+  width: min(100% - 32px, 500px);
+  margin: auto;
+  padding: clamp(18px, 4vh, 40px) 0;
+}
+.patient-page header,
+.my-token,
+.automatic {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.patient-page header {
+  margin-bottom: 22px;
+}
+.patient-page .identity {
+  gap: 6px;
+}
+.language {
+  flex: none;
+  padding: 8px 11px;
+  color: var(--teal);
+  font-weight: 600;
+}
+.ticket {
+  overflow: hidden;
+}
+.patient-page .notice {
+  margin-bottom: 16px;
+}
+.my-token {
+  background: var(--navy);
+  padding: 22px var(--pad);
+  flex-wrap: wrap;
+}
+.my-token p {
+  font-size: 1rem;
+  font-weight: 550;
+  color: #def2f0;
+  margin-bottom: 4px;
+}
+.my-token strong {
+  display: block;
+  color: white;
+  font-size: clamp(3rem, 16vw, 5rem);
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+}
+.my-token .status-pill {
+  font-size: 0.925rem;
+  padding: 6px 14px;
+  color: var(--ink);
+  background: var(--mint);
+}
+.my-token .status-pill-no_show {
+  background: var(--sand);
+}
+.advice {
+  padding: var(--pad);
+}
+.advice h2 {
+  font-size: clamp(1.35rem, 6vw, 1.7rem);
+  margin: 4px 0 10px;
+}
+.advice p {
+  font-size: 1.045rem;
+}
+.advice p:first-child {
+  color: var(--teal);
+  font-weight: 650;
+  font-size: 1rem;
+}
+.facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 20px 0;
+  position: relative;
+  border-top: 2px dashed var(--border);
+}
+.facts::before,
+.facts::after {
+  content: '';
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border);
+  background: var(--canvas);
+  border-radius: 50%;
+  position: absolute;
+  top: -11px;
+}
+.facts::before {
+  left: -11px;
+}
+.facts::after {
+  right: -11px;
+}
+.facts div {
+  padding-inline: 8px;
+  text-align: center;
+}
+.facts div + div {
+  border-left: 1px solid var(--border);
+}
+.facts dt {
+  color: var(--muted);
+  font-size: 0.935rem;
+}
+.facts dd {
+  font-size: clamp(1.18rem, 5vw, 1.5rem);
+  font-weight: 720;
+  margin-top: 3px;
+}
+.automatic {
+  justify-content: center;
+  font-size: 0.92rem;
+  margin-top: 16px;
+  gap: 7px;
+}
+.patient-page .contact {
+  margin: 24px 0 0;
+}
+.patient-page .contact-links a {
+  font-size: 1rem;
+  min-height: 50px;
+}
+.patient-page:lang(hi) h2 {
+  letter-spacing: 0;
+  line-height: 1.5;
+}
+@media (max-width: 370px) {
+  .language svg {
+    display: none;
+  }
+  .patient-page .identity svg {
+    width: 26px;
+  }
+  .patient-page .identity h1 {
+    font-size: 1.08rem;
+  }
+  .my-token .status-pill {
+    padding: 6px 9px;
+  }
 }

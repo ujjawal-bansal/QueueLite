@@ -5,8 +5,8 @@ import { Component } from 'react'
  *
  * Without this, one bad value from the API takes the whole app down to white
  * and the front desk has a queue in front of them and nothing on the screen.
- * A reload usually clears it, so that is what this offers, along with the
- * error itself so the problem can actually be reported.
+ * A reload usually clears it, so offer a retry without printing
+ * potentially sensitive exception details.
  *
  * Class component because that is still the only way to catch a render error
  * in React; there is no hook equivalent.
@@ -43,8 +43,6 @@ class ErrorBoundary extends Component {
           >
             Reload
           </button>
-
-
         </div>
       </main>
     )
