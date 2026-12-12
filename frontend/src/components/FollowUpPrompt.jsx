@@ -26,7 +26,7 @@ function FollowUpPrompt({ token, isSaving, error, onSave, onSkip }) {
           <p>Follow-up for #{token.token_number}</p>
           <strong>{token.patient_name}</strong>
         </div>
-        <button type="button" className="dismiss-button" onClick={onSkip}>
+        <button type="button" className="link-button" disabled={isSaving} onClick={onSkip}>
           Skip
         </button>
       </div>
@@ -56,7 +56,7 @@ function FollowUpPrompt({ token, isSaving, error, onSave, onSkip }) {
           inputMode="numeric"
           className="follow-up-custom"
           value={customDays}
-          placeholder="other"
+          placeholder="Days"
           aria-label="Other number of days"
           onChange={(event) => {
             setCustomDays(event.target.value.replace(/\D/g, '').slice(0, 3))
@@ -76,7 +76,8 @@ function FollowUpPrompt({ token, isSaving, error, onSave, onSkip }) {
         />
       </label>
 
-      {error ? <p className="form-error">{error}</p> : null}
+      {customDays && !canSave && <p role="alert" className="form-error">Choose 1 to 365 days</p>}
+      {error ? <p role="alert" className="form-error">{error}</p> : null}
 
       <button
         type="button"
