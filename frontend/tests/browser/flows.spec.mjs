@@ -263,3 +263,47 @@ test('a changed queue invalidates an open call confirmation', async ({ page }) =
   expect(state.calls).not.toContain('POST call-next')
   await expect(page.locator('.next')).toContainText('#44')
 })
+test('expired session returns to gate without keeping patient details', async ({ page }) => {
+  const state = await mockClinic(page)
+  await page.clock.install()
+  await page.goto(desk)
+  await expect(page.locator('.current')).toContainText('#42')
+  state.signedIn = false
+  await page.clock.fastForward(9000)
+  await expect(page.getByLabel('Passcode')).toBeVisible()
+  await expect(page.locator('.queue-row')).toHaveCount(0)
+})
+
+test('missed turns stop polling and stale links show recovery text', async ({ page }) => {
+  const state = await mockClinic(page, { status: 'no_show' })
+  await page.clock.install()
+  await page.goto(patient)
+  await expect(page.getByText(/rejoin the queue/)).toBeVisible()
+  await page.clock.fastForward(150000)
+  expect(state.calls).toHaveLength(1)
+  await page.goto('/q/demo/missing')
+  await expect(page.getByRole('alert')).toContainText('Token not found')
+  await expect(page.locator('.my-token')).toHaveCount(0)
+})
+
+test('the board ignores a slow earlier lookup and hides all names', async ({ page }) => {
+  const state = await mockClinic(page)
+  await page.goto('/board/demo')
+  await expect(page.locator('.board-figure')).toHaveText('#42')
+  state.delay = 380
+  await page.getByLabel('Check your token').fill('44')
+  const slowResponse = page.waitForResponse((response) => response.url().endsWith('?token=44'))
+  await button(page, 'Check').click()
+  await expect.poll(() => state.calls.length).toBe(2)
+  state.delay = 0
+  await page.getByLabel('Check your token').fill('45')
+  await button(page, 'Check').click()
+  await expect(page.locator('.result')).toContainText('#45')
+  await slowResponse
+  await expect(page.locator('.result')).toContainText('#45')
+  const content = await page.getByRole('main').innerText()
+  for (const t of state.tokens) {
+    expect(content).not.toContain(t.patient_name)
+    expect(content).not.toContain(t.patient_phone)
+  }
+})

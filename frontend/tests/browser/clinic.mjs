@@ -109,12 +109,23 @@ export async function mockClinic(page, options = {}) {
           : undefined,
       })
     }
-    if (method === 'GET' && path.startsWith('tokens/'))
+    if (method === 'GET' && path.startsWith('tokens/')) {
+      const item = tokens.find((t) => path === 'tokens/' + t.id)
+      if (!item) return fail(404)
+      const { id, token_number, patient_name, created_at, called_in_at } = item
       return ok({
         ...stats,
         ...estimate,
-        token: { ...tokens[44], status: state.status || 'waiting' },
+        token: {
+          id,
+          token_number,
+          patient_name,
+          created_at,
+          called_in_at,
+          status: state.status || item.status,
+        },
       })
+    }
     if (!state.signedIn) return fail(401)
     if (path === 'queue/today')
       return ok({
@@ -130,6 +141,8 @@ export async function mockClinic(page, options = {}) {
       return ok(Object.assign(waiting[0], { status: 'in_progress' }))
     }
     if (path === 'tokens' && method === 'POST') {
+      const { patient_name, patient_phone } = request.postDataJSON()
+      if (!patient_name || !/^\d{10}$/.test(patient_phone)) return fail()
       const item = { ...token(tokens.length + 1, 'waiting'), ...request.postDataJSON() }
       tokens.push(item)
       return ok({ ...item, ...estimate, patients_ahead: waiting.length, notified: false })
