@@ -12,7 +12,7 @@ const PUSH_BACK_CHOICES = [1, 2, 3, 5]
 function PushBackPicker({ token, disabled, onChoose, onCancel }) {
   return (
     <div className="push-back-picker" role="group" aria-label="Put back after how many patients">
-      <span>After</span>
+      <span>Patients ahead</span>
       {PUSH_BACK_CHOICES.map((places) => (
         <button
           key={places}

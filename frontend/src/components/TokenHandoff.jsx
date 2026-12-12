@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import QRCode from 'qrcode/lib/browser'
+import {Dialog} from './UI'
+import {formatClock} from '../lib/datetime'
+import {Copy,MessageCircle,MessageSquare} from 'lucide-react'
 import {
   buildHandoffMessage,
   smsHref,
@@ -25,6 +27,7 @@ function TokenHandoff({
   onDismiss,
 }) {
   const [qrDataUrl, setQrDataUrl] = useState('')
+  const [failed,setFailed]=useState(false)
   const [copied, setCopied] = useState(false)
 
   // A token opened from the waiting list has no tracking_url on it - only the
@@ -39,7 +42,7 @@ function TokenHandoff({
       return undefined
     }
 
-    QRCode.toDataURL(trackingUrl, { width: 320, margin: 1 })
+    import('qrcode/lib/browser').then(({default:QRCode})=>QRCode.toDataURL(trackingUrl, { width: 320, margin: 4 }))
       .then((url) => {
         if (!cancelled) {
           setQrDataUrl(url)
@@ -47,7 +50,7 @@ function TokenHandoff({
       })
       .catch(() => {
         if (!cancelled) {
-          setQrDataUrl('')
+          setQrDataUrl(null)
         }
       })
 
@@ -73,61 +76,31 @@ function TokenHandoff({
   async function handleCopy() {
     try {
       await navigator.clipboard.writeText(trackingUrl)
+      setFailed(false)
       setCopied(true)
       window.setTimeout(() => setCopied(false), 2000)
     } catch {
-      setCopied(false)
+      setFailed(true)
     }
   }
 
-  return (
-    <section className="token-handoff">
-      <div className="handoff-heading">
-        <div>
-          <p>Token Issued</p>
-          <strong>#{token.token_number}</strong>
-        </div>
-        <button type="button" className="dismiss-button" onClick={onDismiss}>
-          Done
-        </button>
+const time=formatClock(token.estimated_ready_at)
+  return <Dialog title={`Token #${token.token_number}`} onClose={onDismiss}>
+    <div className="token-handoff">
+      <strong>{token.patient_name}</strong>
+      {token.patients_ahead!=null && <p>{token.patients_ahead===0?'Next in line':`${token.patients_ahead} ahead`}
+        {token.estimate_after_closing?' · May be after closing':time && token.patients_ahead>0?` · Around ${time}`:''}</p>}
+      {qrDataUrl===null?<p role="alert">QR unavailable. Share the link below.</p>:
+       qrDataUrl?<img src={qrDataUrl} width="200" height="200" alt="Scan to track your token"/>:<div className="qr-space" role="status">Preparing QR…</div>}
+      <p>{token.notified?'Sent automatically on WhatsApp.':'Scan the QR code or share the tracking link.'}</p>
+      <div className="contact-links">
+        <a className="send-whatsapp" href={whatsappHref(token.patient_phone,message)} target="_blank" rel="noreferrer"><MessageCircle/>WhatsApp</a>
+        <a className="send-sms" href={smsHref(token.patient_phone,message)}><MessageSquare/>SMS</a>
       </div>
-
-      <p className="handoff-note">
-        {token.notified
-          ? 'Sent automatically on WhatsApp. You can also send it yourself:'
-          : 'Send the tracking link to the patient:'}
-      </p>
-
-      {/* Opens the messaging app already on this phone with the number and
-          message filled in. Staff press send - it is an ordinary personal
-          message, so it reaches any number, unlike the API. */}
-      <div className="handoff-send">
-        <a
-          className="send-whatsapp"
-          href={whatsappHref(token.patient_phone, message)}
-          target="_blank"
-          rel="noreferrer"
-        >
-          Send on WhatsApp
-        </a>
-        <a className="send-sms" href={smsHref(token.patient_phone, message)}>
-          Send SMS
-        </a>
-      </div>
-
-      <p className="handoff-note handoff-scan-note">
-        Or have the patient scan this at the desk:
-      </p>
-
-      {qrDataUrl ? (
-        <img className="handoff-qr" src={qrDataUrl} alt="Tracking link QR code" />
-      ) : null}
-
-      <button type="button" className="copy-button" onClick={handleCopy}>
-        {copied ? 'Link Copied' : 'Copy Tracking Link'}
-      </button>
-    </section>
-  )
+      <button className="link-button" onClick={handleCopy} aria-live="polite"><Copy/>{copied?'Link copied':'Copy tracking link'}</button>
+      {failed && <label>Copy this link manually<input readOnly value={trackingUrl} onFocus={e=>e.target.select()}/></label>}
+      <button className="primary-button" onClick={onDismiss}>Done</button>
+    </div>
+  </Dialog>
 }
-
 export default TokenHandoff

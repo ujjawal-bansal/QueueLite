@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import {
   addPatient,
   callNext,
   completeToken,
   getQueueToday,
-  logout,
   addFollowUp,
   markNoShow,
   onRetry,
@@ -13,10 +12,14 @@ import {
   restoreToken,
 } from '../api/queue'
 import TokenHandoff from '../components/TokenHandoff'
-import Skeleton from '../components/Skeleton'
-import { formatClock, formatToday } from '../lib/datetime'
-import ClinicMark, { ClinicWordmark } from '../components/ClinicMark'
-import PushBackPicker from '../components/PushBackPicker'
+import {CalendarCheck, CheckCheck, Clock3, Users, Ticket, UserRoundX, Undo2} from 'lucide-react'
+import { formatClock } from '../lib/datetime'
+import StaffShell from '../components/StaffShell'
+import {Identity, Dialog, Notice, Loading} from '../components/UI'
+import Registration from '../components/Registration'
+import Consultation from '../components/Consultation'
+import PatientList from '../components/PatientList'
+import '../styles/desk.css'
 import FollowUpPrompt from '../components/FollowUpPrompt'
 import {
   addTokenToQueue,
@@ -26,11 +29,6 @@ import {
 } from '../lib/queueState'
 
 const POLL_INTERVAL_MS = 9000
-
-// A hundred rows is more than anyone reads. The desk works from the front of
-// the queue and from search; the rest is there to be counted, not scanned.
-const VISIBLE_WAITING = 25
-
 
 function formatSlug(slug) {
   return slug
@@ -74,38 +72,6 @@ function validateForm(form) {
   return errors
 }
 
-// Matches how staff actually search at a desk: a token number, the start of a
-// name, or the last few digits of the phone the patient just read out.
-function matchesSearch(token, query) {
-  if (!query) {
-    return true
-  }
-
-  const needle = query.trim().toLowerCase()
-
-  if (!needle) {
-    return true
-  }
-
-  if (token.patient_name.toLowerCase().includes(needle)) {
-    return true
-  }
-
-  const isNumeric = /^\d+$/.test(needle)
-
-  if (!isNumeric) {
-    return false
-  }
-
-  // A typed number is either the token or the tail of a phone. Prefixing the
-  // token match rather than substring-matching it keeps "12" off #112 and
-  // #120, which at this size would bury the row being looked for.
-  return (
-    String(token.token_number).startsWith(needle) ||
-    (needle.length >= 3 && String(token.patient_phone || '').includes(needle))
-  )
-}
-
 // The session cookie can expire mid-shift; reloading re-runs the auth gate.
 function handleAuthLoss(error) {
   if (error.status === 401) {
@@ -133,11 +99,6 @@ function StaffDashboard() {
   const [pendingTokenId, setPendingTokenId] = useState(null)
   const [undoOffer, setUndoOffer] = useState(null)
   const [retryState, setRetryState] = useState({ retrying: false, attempt: 0, total: 0 })
-  const [search, setSearch] = useState('')
-  const [showAllWaiting, setShowAllWaiting] = useState(false)
-  const [showNoShows, setShowNoShows] = useState(false)
-  // Which row is currently asking "after how many patients?"
-  const [pushBackFor, setPushBackFor] = useState(null)
   // The visit just marked done, while the doctor's instruction is still fresh.
   const [followUpFor, setFollowUpFor] = useState(null)
   const [isSavingFollowUp, setIsSavingFollowUp] = useState(false)
@@ -239,18 +200,6 @@ function StaffDashboard() {
         .sort((a, b) => a.token_number - b.token_number),
     [queue],
   )
-  const matchingTokens = useMemo(
-    () => waitingTokens.filter((token) => matchesSearch(token, search)),
-    [waitingTokens, search],
-  )
-  // Searching means looking for one specific patient, so the cap that keeps the
-  // idle list short would only hide the row they are after.
-  const visibleTokens =
-    search.trim() || showAllWaiting
-      ? matchingTokens
-      : matchingTokens.slice(0, VISIBLE_WAITING)
-  const hiddenCount = matchingTokens.length - visibleTokens.length
-
   // How long the last stretch of patients actually took, so the desk can tell a
   // patient when to come back rather than guessing.
   const pace = queue?.minutes_per_patient
@@ -276,6 +225,7 @@ function StaffDashboard() {
   async function handleAddPatient(event) {
     event.preventDefault()
 
+    if (isAdding || pendingTokenId) return
     const errors = validateForm(form)
     setFormErrors(errors)
 
@@ -347,7 +297,7 @@ function StaffDashboard() {
   async function handleTokenAction(token, action) {
     // A second tap while the first is still in flight would fire the action
     // twice; on Call In that means closing out the wrong patient.
-    if (pendingTokenId) {
+    if (isAdding || pendingTokenId) {
       return
     }
 
@@ -421,7 +371,7 @@ function StaffDashboard() {
    * stale, and calling in an already-seen patient skips a real one.
    */
   async function handleCallNext() {
-    if (pendingTokenId || !nextToken) {
+    if (isAdding || pendingTokenId || !nextToken) {
       return
     }
 
@@ -472,14 +422,13 @@ function StaffDashboard() {
    * ahead of everybody who has been sitting there the whole time.
    */
   async function handlePushBack(token, places) {
-    if (pendingTokenId) {
+    if (isAdding || pendingTokenId) {
       return
     }
 
     const previousQueue = queue
 
     setActionError('')
-    setPushBackFor(null)
     setPendingTokenId(token.id)
     mutationsInFlightRef.current += 1
 
@@ -530,6 +479,7 @@ function StaffDashboard() {
       await addFollowUp(slug, token.id, days, note)
 
       if (mountedRef.current) {
+        setUndoOffer(null)
         setFollowUpFor(null)
         setFollowUpError('')
         setSuccessMessage(
@@ -563,363 +513,55 @@ function StaffDashboard() {
     }
 
     const { token } = undoOffer
+    setFollowUpFor(null)
+    setFollowUpError('')
     setUndoOffer(null)
     await handleTokenAction(token, 'restore')
   }
 
-  async function handleSignOut() {
-    try {
-      await logout()
-    } finally {
-      window.location.reload()
-    }
+  const busy=Boolean(pendingTokenId)||isAdding
+  function skipFollowUp(){
+    setFollowUpFor(null)
+    setFollowUpError('')
   }
-
-  return (
-    <main className="staff-dashboard">
-      <header className="clinic-header">
-        <div className="clinic-identity">
-          <ClinicMark />
-          <div>
-            <h1><ClinicWordmark name={clinic.name} /></h1>
-            {clinic.doctor ? <p>{clinic.doctor}</p> : null}
-          </div>
-        </div>
-        <div className="header-side">
-          <p className="today-label">{formatToday()}</p>
-          <div className="header-actions">
-            <Link className="signout-button" to={`/staff/${slug}/follow-ups`}>
-              Follow-ups
-            </Link>
-            <Link className="signout-button" to={`/staff/${slug}/today`}>
-              Report
-            </Link>
-            <button type="button" className="signout-button" onClick={handleSignOut}>
-              Sign Out
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <TokenHandoff
-        token={issuedToken}
-        clinicName={clinic.name}
-        doctorName={clinic.doctor}
-        address={clinic.address}
-        phone={clinic.phone}
-        mapsUrl={clinic.mapsUrl}
-        slug={slug}
-        onDismiss={() => setIssuedToken(null)}
-      />
-
-      <div className="dashboard-body">
-        <div className="dashboard-col-primary">
-      {followUpFor ? (
-        <FollowUpPrompt
-          token={followUpFor}
-          isSaving={isSavingFollowUp}
-          error={followUpError}
-          onSave={handleSaveFollowUp}
-          onSkip={() => {
-            setFollowUpFor(null)
-            setFollowUpError('')
-          }}
-        />
-      ) : null}
-
-      <section className="serving-panel" aria-live="polite">
-        <div className="serving-details">
-          <p>Now Serving</p>
-          {queue?.current_token_number ? (
-            <strong key={queue.current_token_number} className="serving-now">
-              #{queue.current_token_number}
-            </strong>
-          ) : (
-            <strong className="not-started">Queue not started</strong>
-          )}
-          {servingToken ? (
-            <span className="serving-name">{servingToken.patient_name}</span>
-          ) : null}
-        </div>
-        {/* Every queue action lives here, and only here. The desk works one
-            patient at a time, so repeating these on all hundred rows gave a
-            hundred chances to tap the wrong one. */}
-        <div className="serving-actions">
-          <button
-            type="button"
-            className="call-button"
-            disabled={Boolean(pendingTokenId) || !nextToken}
-            onClick={handleCallNext}
-          >
-            {nextToken ? `Call In #${nextToken.token_number}` : 'Nobody waiting'}
-          </button>
-          <button
-            type="button"
-            className="done-button"
-            disabled={Boolean(pendingTokenId) || !servingToken}
-            onClick={() => handleTokenAction(servingToken, 'done')}
-          >
-            {servingToken && pendingTokenId === servingToken.id
-              ? 'Working...'
-              : 'Done'}
-          </button>
-          {/* Called, but nobody came to the door. Where they rejoin the queue
-              is decided if and when they turn up. */}
-          <button
-            type="button"
-            className="no-show-button"
-            disabled={Boolean(pendingTokenId) || !servingToken}
-            onClick={() => handleTokenAction(servingToken, 'no-show')}
-          >
-            No Show
-          </button>
-        </div>
-      </section>
-
-      <section className="queue-stats" aria-live="polite">
-        <div>
-          <p>Waiting</p>
-          <strong>{queue?.waiting_count || 0}</strong>
-        </div>
-        <div>
-          <p>Seen</p>
-          <strong>{todayTotals.seen}</strong>
-        </div>
-        <div>
-          <p>No show</p>
-          <strong>{todayTotals.noShow}</strong>
-        </div>
-        <div>
-          <p>Per patient</p>
-          <strong>{pace ? `${pace}m` : '--'}</strong>
-          {paceSourceLabel ? (
-            <small className="stat-note">{paceSourceLabel}</small>
-          ) : null}
-        </div>
-      </section>
-
-      {retryState.retrying ? (
-        <p className="reconnect-banner" aria-live="polite">
-          Waking the server, this can take up to a minute
-          {retryState.total ? ` (${retryState.attempt}/${retryState.total})` : ''}
-          ... your last action is still being sent.
-        </p>
-      ) : null}
-
-      {undoOffer ? (
-        <div className="undo-bar" aria-live="polite">
-          <span>
-            #{undoOffer.token.token_number}{' '}
-            {undoOffer.action === 'no-show' ? 'marked no show' : 'marked done'}
-          </span>
-          <button type="button" className="undo-button" onClick={handleUndo}>
-            Undo
-          </button>
-        </div>
-      ) : null}
-
-      {loadError ? <p className="error-banner">{loadError}</p> : null}
-
-      <section className="add-patient">
-        <h2>Add Patient</h2>
-        <form onSubmit={handleAddPatient} noValidate>
-          <label>
-            <span>Name</span>
-            <input
-              ref={nameInputRef}
-              type="text"
-              value={form.patientName}
-              onChange={(event) =>
-                updateFormField('patientName', event.target.value)
-              }
-              minLength={2}
-              required
-              autoComplete="name"
-              aria-invalid={Boolean(formErrors.patientName)}
-            />
-            {formErrors.patientName ? (
-              <small>{formErrors.patientName}</small>
-            ) : null}
-          </label>
-
-          <label>
-            <span>Phone</span>
-            <input
-              type="tel"
-              value={form.patientPhone}
-              onChange={(event) =>
-                updateFormField(
-                  'patientPhone',
-                  event.target.value.replace(/\D/g, '').slice(0, 10),
-                )
-              }
-              inputMode="numeric"
-              required
-              aria-invalid={Boolean(formErrors.patientPhone)}
-            />
-            {formErrors.patientPhone ? (
-              <small>{formErrors.patientPhone}</small>
-            ) : null}
-          </label>
-
-          {formErrors.form ? <p className="form-error">{formErrors.form}</p> : null}
-          {successMessage ? (
-            <p className="success-message" aria-live="polite">
-              {successMessage}
-            </p>
-          ) : null}
-
-          <button type="submit" className="primary-button" disabled={isAdding}>
-            {isAdding ? 'Adding...' : 'Add to Queue'}
-          </button>
-        </form>
-      </section>
-
-        </div>
-
-        <div className="dashboard-col-secondary">
-      <section className="waiting-list">
-        <div className="waiting-heading">
-          <h2>Waiting List</h2>
-          <span>{queue?.waiting_count || 0} waiting</span>
-        </div>
-
-        {waitingTokens.length > VISIBLE_WAITING ? (
-          <input
-            type="search"
-            className="queue-search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search name, token or phone"
-            aria-label="Search the waiting list"
-          />
-        ) : null}
-
-        {actionError ? <p className="error-banner">{actionError}</p> : null}
-
-        {isLoading ? <Skeleton rows={4} /> : null}
-
-        {!isLoading && matchingTokens.length === 0 ? (
-          <p className="empty-state">
-            {search.trim() ? 'No patient matches that' : 'No patients waiting'}
-          </p>
-        ) : null}
-
-        {!isLoading && visibleTokens.length > 0 ? (
-          <ul>
-            {visibleTokens.map((token, index) => (
-              <li key={token.id} className="queue-row">
-                {/* Tapping the patient re-opens the handoff panel. "Link
-                    nahi aaya" is a routine call-back, and without this the
-                    desk has no way to send it a second time. */}
-                {/* No action buttons here on purpose: patients are called in
-                    order from the panel above. The row itself re-opens the
-                    handoff panel, which is how a link gets sent again when a
-                    patient says it never arrived. */}
-                <button
-                  type="button"
-                  className="token-details token-details-button"
-                  onClick={() => setIssuedToken(token)}
-                  title="Send this patient their tracking link"
-                >
-                  <strong>#{token.token_number}</strong>
-                  <span>{token.patient_name}</span>
-                  {/* Position is what the patient asks about, and past the
-                      first screenful the row order stops answering it. */}
-                  {!search.trim() && index > 0 ? (
-                    <small className="row-position">{index} ahead</small>
-                  ) : null}
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-
-        {hiddenCount > 0 ? (
-          <button
-            type="button"
-            className="show-all-button"
-            onClick={() => setShowAllWaiting(true)}
-          >
-            Show all {matchingTokens.length} waiting
-          </button>
-        ) : null}
-
-        {showAllWaiting && !search.trim() && waitingTokens.length > VISIBLE_WAITING ? (
-          <button
-            type="button"
-            className="show-all-button"
-            onClick={() => setShowAllWaiting(false)}
-          >
-            Show fewer
-          </button>
-        ) : null}
-      </section>
-
-      {noShowTokens.length > 0 ? (
-        <section className="no-show-list">
-          <button
-            type="button"
-            className="section-toggle"
-            aria-expanded={showNoShows}
-            onClick={() => setShowNoShows((shown) => !shown)}
-          >
-            {showNoShows ? 'Hide' : 'Show'} {noShowTokens.length} no show
-            {noShowTokens.length === 1 ? '' : 's'}
-          </button>
-
-          {/* A patient who missed their call and turns up twenty minutes later
-              is routine at this volume; without this their token is gone for
-              good and the desk has to issue them a new number at the back. */}
-          {showNoShows ? (
-            <ul>
-              {noShowTokens.map((token) => (
-                <li key={token.id} className="queue-row">
-                  <div className="token-details">
-                    <strong>#{token.token_number}</strong>
-                    <span>{token.patient_name}</span>
-                  </div>
-                  {pushBackFor === token.id ? (
-                    <PushBackPicker
-                      token={token}
-                      disabled={Boolean(pendingTokenId)}
-                      onChoose={handlePushBack}
-                      onCancel={() => setPushBackFor(null)}
-                    />
-                  ) : (
-                    <div className="row-actions">
-                      {/* Not a plain restore: their token number is the lowest
-                          one still waiting, so putting them back untouched
-                          would land them at the front, ahead of everyone who
-                          has been sitting there the whole time. */}
-                      <button
-                        type="button"
-                        className="restore-button"
-                        disabled={Boolean(pendingTokenId)}
-                        onClick={() => setPushBackFor(token.id)}
-                      >
-                        {pendingTokenId === token.id ? 'Working...' : 'Back to Queue'}
-                      </button>
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </section>
-      ) : null}
-
-        </div>
+  const undo=undoOffer && <div className="undo" role="status">
+    <span>#{undoOffer.token.token_number} marked {undoOffer.action==='done'?'done':'as no show'}</span>
+    <button className="link-button" disabled={busy||isSavingFollowUp} onClick={handleUndo}><Undo2/>Undo</button>
+  </div>
+  return <StaffShell title={<Identity name={clinic.name} doctor={clinic.doctor}/>}
+    status={<span className={loadError||retryState.retrying?'badge warning':'badge'}>{loadError||retryState.retrying?'Reconnecting':queue?'Live queue':'Connecting'}</span>}>
+    {retryState.retrying && <p className="notice" role="status">Reconnecting to the clinic. Attempt {retryState.attempt} of {retryState.total}. Please wait before trying again.</p>}
+    {loadError && <Notice retry={()=>loadQueue({silent:!!queue})}>{queue?'Updates interrupted. Showing the last known queue. ':''}{loadError}</Notice>}
+    {actionError && <Notice>{actionError}</Notice>}
+    {isLoading && !queue && <Loading>Loading today’s queue…</Loading>}
+    {queue && <div className="desk-grid">
+      <div className="desk-top">
+        <Consultation active={servingToken} next={nextToken} onAction={handleTokenAction} onCall={handleCallNext} busy={busy}/>
+        {!followUpFor && undo}
+        {successMessage&&!issuedToken && <p className="success" role="status">{successMessage}</p>}
       </div>
-
-      <p className="dashboard-footer">
-        {todayTotals.total} tokens today
-        {autoReminders && reminderLead > 0
-          ? ` · patients are messaged when ${reminderLead} away`
-          : ''}
-      </p>
-    </main>
-  )
+      <aside className="desk-side" aria-label="Registration and daily totals">
+        <Registration form={form} errors={formErrors} inputRef={nameInputRef} busy={busy} update={updateFormField} onSubmit={handleAddPatient}/>
+        <section className="panel totals">
+          <h2>Today’s overview</h2>
+          <dl>
+            <div><dt><Ticket/>Tokens issued</dt><dd>{todayTotals.total}</dd></div>
+            <div><dt><Users/>Waiting</dt><dd>{waitingTokens.length}</dd></div>
+            <div><dt><CheckCheck/>Completed</dt><dd>{todayTotals.seen}</dd></div>
+            <div><dt><UserRoundX/>No shows</dt><dd>{todayTotals.noShow}</dd></div>
+            <div><dt><Clock3/>Per patient</dt><dd>{pace?`${pace} min`:'—'}</dd></div>
+          </dl>
+          {paceSourceLabel && <p>Based on {paceSourceLabel==='measured today'?'today’s call times':paceSourceLabel==='from recent days'?'recent days':'the clinic average'}.</p>}
+          {autoReminders && reminderLead>0 && <p><CalendarCheck/>Reminders at {reminderLead} ahead</p>}
+        </section>
+      </aside>
+      <PatientList waiting={waitingTokens} missed={noShowTokens} onShare={setIssuedToken} onReturn={handlePushBack} busy={busy}/>
+    </div>}
+    {issuedToken && <TokenHandoff key={issuedToken.id} token={issuedToken} clinicName={clinic.name} doctorName={clinic.doctor} address={clinic.address} phone={clinic.phone} mapsUrl={clinic.mapsUrl} slug={slug} onDismiss={()=>setIssuedToken(null)}/>}
+    {followUpFor && <Dialog title="Schedule a follow-up?" onClose={skipFollowUp} busy={isSavingFollowUp}>
+      {undo}
+      <FollowUpPrompt token={followUpFor} isSaving={isSavingFollowUp} error={followUpError} onSave={handleSaveFollowUp} onSkip={skipFollowUp}/>
+    </Dialog>}
+  </StaffShell>
 }
-
 export default StaffDashboard
