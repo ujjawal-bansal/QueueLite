@@ -21,12 +21,6 @@ class ErrorBoundary extends Component {
     return { error }
   }
 
-  componentDidCatch(error, info) {
-    // Nothing collects these yet, but the console is where anyone looking at a
-    // broken desk will start.
-    console.error('QueueLite render error:', error, info?.componentStack)
-  }
-
   render() {
     const { error } = this.state
 
@@ -37,10 +31,9 @@ class ErrorBoundary extends Component {
     return (
       <main className="login-page">
         <div className="login-card">
-          <h1>Something broke on this screen</h1>
+          <h1>Unable to display this page</h1>
           <p>
-            The queue itself is unaffected: nothing has been lost, and reloading
-            usually clears this.
+            Reload to see the latest information. Check the queue before repeating an action.
           </p>
 
           <button
@@ -51,7 +44,7 @@ class ErrorBoundary extends Component {
             Reload
           </button>
 
-          <p className="error-detail">{error.message || String(error)}</p>
+
         </div>
       </main>
     )
