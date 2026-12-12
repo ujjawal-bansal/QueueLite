@@ -1,15 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import {
-  cancelFollowUp,
-  completeFollowUp,
-  getClinic,
-  getFollowUps,
-} from '../api/queue'
+import { cancelFollowUp, completeFollowUp, getClinic, getFollowUps } from '../api/queue'
 import { buildFollowUpMessage, smsHref, whatsappHref } from '../lib/handoff'
 import StaffShell from '../components/StaffShell'
-import {Loading,Notice,Confirm} from '../components/UI'
-import {MessageCircle, MessageSquare, Check, Info} from 'lucide-react'
+import { Loading, Notice, Confirm } from '../components/UI'
+import { MessageCircle, MessageSquare, Check, Info } from 'lucide-react'
 import '../styles/records.css'
 import { formatDayDate } from '../lib/datetime'
 
@@ -47,8 +42,8 @@ function FollowUpsPage() {
   const [clinic, setClinic] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
-  const [choice,setChoice]=useState(null)
-  const [feedback,setFeedback]=useState('')
+  const [choice, setChoice] = useState(null)
+  const [feedback, setFeedback] = useState('')
   const [pendingId, setPendingId] = useState(null)
 
   const load = useCallback(async () => {
@@ -116,10 +111,14 @@ function FollowUpsPage() {
 
     try {
       await request(slug, followUp.id)
-      if(mountedRef.current)setFeedback(action==='done'?'Return visit recorded.':'Follow-up cancelled.')
+      if (mountedRef.current)
+        setFeedback(action === 'done' ? 'Return visit recorded.' : 'Follow-up cancelled.')
     } catch (error) {
       if (mountedRef.current) {
-        if(error.status===401){window.location.reload();return}
+        if (error.status === 401) {
+          window.location.reload()
+          return
+        }
         setFollowUps(previous)
         setLoadError(error.message)
       }
@@ -142,24 +141,34 @@ function FollowUpsPage() {
     })
 
   return (
-    <StaffShell title="Follow-ups" subtitle={isLoading||loadError?'':followUps.length+' open'}>
+    <StaffShell
+      title="Follow-ups"
+      subtitle={isLoading || loadError ? '' : followUps.length + ' open'}
+    >
       {loadError && <Notice retry={load}>{loadError}</Notice>}
       {isLoading && <Loading>Loading follow-ups…</Loading>}
-      {feedback && <p className="feedback" role="status">{feedback}</p>}
-      {choice && <Confirm
-        title={choice.action==='done'?'Record a return visit?':'Cancel this follow-up?'}
-        action={choice.action==='done'?'Record return':'Cancel follow-up'}
-        danger={choice.action==='cancel'}
-        onConfirm={()=>handleUpdate(choice.item,choice.action)}
-        onCancel={()=>setChoice(null)}>
-        {choice.item.patient_name} will leave the open list. No message will be sent.
-      </Confirm>}
+      {feedback && (
+        <p className="feedback" role="status">
+          {feedback}
+        </p>
+      )}
+      {choice && (
+        <Confirm
+          title={choice.action === 'done' ? 'Record a return visit?' : 'Cancel this follow-up?'}
+          action={choice.action === 'done' ? 'Record return' : 'Cancel follow-up'}
+          danger={choice.action === 'cancel'}
+          onConfirm={() => handleUpdate(choice.item, choice.action)}
+          onCancel={() => setChoice(null)}
+        >
+          {choice.item.patient_name} will leave the open list. No message will be sent.
+        </Confirm>
+      )}
       {/* Nothing is sent automatically. This is the clinic's own list to work
           through, and the buttons on each patient open the desk's WhatsApp or
           SMS with the message ready to send. */}
       {!isLoading && followUps.length > 0 ? (
         <p className="reminder-note">
-          <Info/> WhatsApp and SMS open a draft with the visit note. Review it before sending.
+          <Info /> WhatsApp and SMS open a draft with the visit note. Review it before sending.
         </p>
       ) : null}
 
@@ -182,10 +191,7 @@ function FollowUpsPage() {
                 <div className="report-row-main">
                   <div className="report-row-who">
                     <span className="report-name">{followUp.patient_name}</span>
-                    <a
-                      className="report-phone"
-                      href={`tel:+91${followUp.patient_phone}`}
-                    >
+                    <a className="report-phone" href={`tel:+91${followUp.patient_phone}`}>
                       {followUp.patient_phone}
                     </a>
                   </div>
@@ -195,9 +201,9 @@ function FollowUpsPage() {
                   </span>
                 </div>
 
-                <div className="note-cell">{followUp.note ? (
-                  <p className="follow-up-note">{followUp.note}</p>
-                ) : null}</div>
+                <div className="note-cell">
+                  {followUp.note ? <p className="follow-up-note">{followUp.note}</p> : null}
+                </div>
 
                 <div className="follow-up-actions">
                   <a
@@ -206,13 +212,15 @@ function FollowUpsPage() {
                     target="_blank"
                     rel="noreferrer"
                   >
-                    <MessageCircle/>WhatsApp
+                    <MessageCircle />
+                    WhatsApp
                   </a>
                   <a
                     className="send-sms"
                     href={smsHref(followUp.patient_phone, messageFor(followUp))}
                   >
-                    <MessageSquare/>SMS
+                    <MessageSquare />
+                    SMS
                   </a>
                 </div>
 
@@ -221,15 +229,16 @@ function FollowUpsPage() {
                     type="button"
                     className="restore-button"
                     disabled={Boolean(pendingId)}
-                    onClick={() => setChoice({item:followUp,action:'done'})}
+                    onClick={() => setChoice({ item: followUp, action: 'done' })}
                   >
-                    <Check/>Came back
+                    <Check />
+                    Came back
                   </button>
                   <button
                     type="button"
                     className="no-show-button"
                     disabled={Boolean(pendingId)}
-                    onClick={() => setChoice({item:followUp,action:'cancel'})}
+                    onClick={() => setChoice({ item: followUp, action: 'cancel' })}
                   >
                     Cancel
                   </button>

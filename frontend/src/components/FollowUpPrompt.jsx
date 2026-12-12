@@ -38,9 +38,7 @@ function FollowUpPrompt({ token, isSaving, error, onSave, onSkip }) {
             key={value}
             type="button"
             className={
-              days === value
-                ? 'push-back-choice push-back-choice-active'
-                : 'push-back-choice'
+              days === value ? 'push-back-choice push-back-choice-active' : 'push-back-choice'
             }
             aria-pressed={days === value}
             onClick={() => {
@@ -76,8 +74,16 @@ function FollowUpPrompt({ token, isSaving, error, onSave, onSkip }) {
         />
       </label>
 
-      {customDays && !canSave && <p role="alert" className="form-error">Choose 1 to 365 days</p>}
-      {error ? <p role="alert" className="form-error">{error}</p> : null}
+      {customDays && !canSave && (
+        <p role="alert" className="form-error">
+          Choose 1 to 365 days
+        </p>
+      )}
+      {error ? (
+        <p role="alert" className="form-error">
+          {error}
+        </p>
+      ) : null}
 
       <button
         type="button"
@@ -85,7 +91,9 @@ function FollowUpPrompt({ token, isSaving, error, onSave, onSkip }) {
         disabled={!canSave || isSaving}
         onClick={() => onSave(token, chosen, note.trim())}
       >
-        {isSaving ? 'Saving...' : `Schedule follow-up${canSave ? ` in ${chosen} days` : ''}`}
+        {isSaving
+          ? 'Saving...'
+          : `Schedule follow-up${canSave ? ` in ${chosen} ${chosen === 1 ? 'day' : 'days'}` : ''}`}
       </button>
     </section>
   )

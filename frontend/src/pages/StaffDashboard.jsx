@@ -12,21 +12,24 @@ import {
   restoreToken,
 } from '../api/queue'
 import TokenHandoff from '../components/TokenHandoff'
-import {CalendarCheck, CheckCheck, Clock3, Users, Ticket, UserRoundX, Undo2} from 'lucide-react'
+import {
+  CalendarCheck,
+  CheckCheck,
+  Clock3,
+  Users,
+  Ticket,
+  UserRoundX,
+  Undo2,
+} from 'lucide-react'
 import { formatClock } from '../lib/datetime'
 import StaffShell from '../components/StaffShell'
-import {Identity, Dialog, Notice, Loading} from '../components/UI'
+import { Identity, Dialog, Notice, Loading } from '../components/UI'
 import Registration from '../components/Registration'
 import Consultation from '../components/Consultation'
 import PatientList from '../components/PatientList'
 import '../styles/desk.css'
 import FollowUpPrompt from '../components/FollowUpPrompt'
-import {
-  addTokenToQueue,
-  setTokenStatus,
-  updateToken,
-  waitingInOrder,
-} from '../lib/queueState'
+import { addTokenToQueue, setTokenStatus, updateToken, waitingInOrder } from '../lib/queueState'
 
 const POLL_INTERVAL_MS = 9000
 
@@ -84,6 +87,7 @@ function handleAuthLoss(error) {
 
 function StaffDashboard() {
   const { slug } = useParams()
+  const polling = useRef(false)
   const mountedRef = useRef(false)
   const successTimerRef = useRef(null)
   const undoTimerRef = useRef(null)
@@ -112,6 +116,8 @@ function StaffDashboard() {
 
   const loadQueue = useCallback(
     async ({ silent = false } = {}) => {
+      if (polling.current) return
+      polling.current = true
       if (!silent) {
         setIsLoading(true)
       }
@@ -146,6 +152,7 @@ function StaffDashboard() {
 
         setLoadError(error.message)
       } finally {
+        polling.current = false
         if (mountedRef.current && !silent) {
           setIsLoading(false)
         }
@@ -189,10 +196,7 @@ function StaffDashboard() {
       total: tokens.length,
     }
   }, [queue])
-  const waitingTokens = useMemo(
-    () => waitingInOrder(queue?.tokens || []),
-    [queue],
-  )
+  const waitingTokens = useMemo(() => waitingInOrder(queue?.tokens || []), [queue])
   const noShowTokens = useMemo(
     () =>
       (queue?.tokens || [])
@@ -206,12 +210,13 @@ function StaffDashboard() {
   // Worth saying out loud: an estimate carried over from last week is a
   // different thing from one measured this morning, and the desk is the one
   // repeating it to patients.
-  const paceSourceLabel = {
-    clinic: 'clinic average',
-    today: 'measured today',
-    history: 'from recent days',
-    default: 'clinic average',
-  }[queue?.pace_source] || ''
+  const paceNote =
+    {
+      clinic: 'Based on the clinic average.',
+      today: 'Based on today’s call times.',
+      history: 'Based on recent days.',
+      default: 'Based on the clinic average.',
+    }[queue?.pace_source] || ''
   const reminderLead = queue?.reminder_lead_patients ?? 0
   // Only worth mentioning if a message can actually be delivered.
   const autoReminders = Boolean(queue?.auto_reminders)
@@ -230,6 +235,9 @@ function StaffDashboard() {
     setFormErrors(errors)
 
     if (Object.keys(errors).length > 0) {
+      event.currentTarget
+        .querySelector(errors.patientName ? 'input[type=text]' : 'input[type=tel]')
+        ?.focus()
       return
     }
 
@@ -239,11 +247,7 @@ function StaffDashboard() {
     mutationsInFlightRef.current += 1
 
     try {
-      const token = await addPatient(
-        slug,
-        form.patientName.trim(),
-        form.patientPhone.trim(),
-      )
+      const token = await addPatient(slug, form.patientName.trim(), form.patientPhone.trim())
 
       if (!mountedRef.current) {
         return
@@ -318,9 +322,7 @@ function StaffDashboard() {
     setActionError('')
     setPendingTokenId(token.id)
     mutationsInFlightRef.current += 1
-    setQueue((currentQueue) =>
-      setTokenStatus(currentQueue, token.id, optimisticStatus),
-    )
+    setQueue((currentQueue) => setTokenStatus(currentQueue, token.id, optimisticStatus))
 
     try {
       const updatedToken = await request(slug, token.id)
@@ -380,9 +382,7 @@ function StaffDashboard() {
     setActionError('')
     setPendingTokenId(nextToken.id)
     mutationsInFlightRef.current += 1
-    setQueue((currentQueue) =>
-      setTokenStatus(currentQueue, nextToken.id, 'in_progress'),
-    )
+    setQueue((currentQueue) => setTokenStatus(currentQueue, nextToken.id, 'in_progress'))
 
     try {
       const updatedToken = await callNext(slug)
@@ -508,7 +508,7 @@ function StaffDashboard() {
   async function handleUndo() {
     // The action that produced this offer has already finished, so a lingering
     // pending flag must not swallow the undo.
-    if (!undoOffer || pendingTokenId) {
+    if (!undoOffer || pendingTokenId || isAdding) {
       return
     }
 
@@ -519,49 +519,163 @@ function StaffDashboard() {
     await handleTokenAction(token, 'restore')
   }
 
-  const busy=Boolean(pendingTokenId)||isAdding
-  function skipFollowUp(){
+  const busy = Boolean(pendingTokenId) || isAdding
+  function skipFollowUp() {
     setFollowUpFor(null)
     setFollowUpError('')
   }
-  const undo=undoOffer && <div className="undo" role="status">
-    <span>#{undoOffer.token.token_number} marked {undoOffer.action==='done'?'done':'as no show'}</span>
-    <button className="link-button" disabled={busy||isSavingFollowUp} onClick={handleUndo}><Undo2/>Undo</button>
-  </div>
-  return <StaffShell title={<Identity name={clinic.name} doctor={clinic.doctor}/>}
-    status={<span className={loadError||retryState.retrying?'badge warning':'badge'}>{loadError||retryState.retrying?'Reconnecting':queue?'Live queue':'Connecting'}</span>}>
-    {retryState.retrying && <p className="notice" role="status">Reconnecting to the clinic. Attempt {retryState.attempt} of {retryState.total}. Please wait before trying again.</p>}
-    {loadError && <Notice retry={()=>loadQueue({silent:!!queue})}>{queue?'Updates interrupted. Showing the last known queue. ':''}{loadError}</Notice>}
-    {actionError && <Notice>{actionError}</Notice>}
-    {isLoading && !queue && <Loading>Loading today’s queue…</Loading>}
-    {queue && <div className="desk-grid">
-      <div className="desk-top">
-        <Consultation active={servingToken} next={nextToken} onAction={handleTokenAction} onCall={handleCallNext} busy={busy}/>
-        {!followUpFor && undo}
-        {successMessage&&!issuedToken && <p className="success" role="status">{successMessage}</p>}
-      </div>
-      <aside className="desk-side" aria-label="Registration and daily totals">
-        <Registration form={form} errors={formErrors} inputRef={nameInputRef} busy={busy} update={updateFormField} onSubmit={handleAddPatient}/>
-        <section className="panel totals">
-          <h2>Today’s overview</h2>
-          <dl>
-            <div><dt><Ticket/>Tokens issued</dt><dd>{todayTotals.total}</dd></div>
-            <div><dt><Users/>Waiting</dt><dd>{waitingTokens.length}</dd></div>
-            <div><dt><CheckCheck/>Completed</dt><dd>{todayTotals.seen}</dd></div>
-            <div><dt><UserRoundX/>No shows</dt><dd>{todayTotals.noShow}</dd></div>
-            <div><dt><Clock3/>Per patient</dt><dd>{pace?`${pace} min`:'—'}</dd></div>
-          </dl>
-          {paceSourceLabel && <p>Based on {paceSourceLabel==='measured today'?'today’s call times':paceSourceLabel==='from recent days'?'recent days':'the clinic average'}.</p>}
-          {autoReminders && reminderLead>0 && <p><CalendarCheck/>Reminders at {reminderLead} ahead</p>}
-        </section>
-      </aside>
-      <PatientList waiting={waitingTokens} missed={noShowTokens} onShare={setIssuedToken} onReturn={handlePushBack} busy={busy}/>
-    </div>}
-    {issuedToken && <TokenHandoff key={issuedToken.id} token={issuedToken} clinicName={clinic.name} doctorName={clinic.doctor} address={clinic.address} phone={clinic.phone} mapsUrl={clinic.mapsUrl} slug={slug} onDismiss={()=>setIssuedToken(null)}/>}
-    {followUpFor && <Dialog title="Schedule a follow-up?" onClose={skipFollowUp} busy={isSavingFollowUp}>
-      {undo}
-      <FollowUpPrompt token={followUpFor} isSaving={isSavingFollowUp} error={followUpError} onSave={handleSaveFollowUp} onSkip={skipFollowUp}/>
-    </Dialog>}
-  </StaffShell>
+  const undo = undoOffer && (
+    <div className="undo" role="status">
+      <span>
+        #{undoOffer.token.token_number} marked{' '}
+        {undoOffer.action === 'done' ? 'done' : 'as no show'}
+      </span>
+      <button className="link-button" disabled={busy || isSavingFollowUp} onClick={handleUndo}>
+        <Undo2 />
+        Undo
+      </button>
+    </div>
+  )
+  return (
+    <StaffShell
+      title={<Identity name={clinic.name} doctor={clinic.doctor} />}
+      status={
+        <span className={loadError || retryState.retrying ? 'badge warning' : 'badge'}>
+          {loadError || retryState.retrying
+            ? 'Reconnecting'
+            : queue
+              ? 'Live queue'
+              : 'Connecting'}
+        </span>
+      }
+    >
+      {retryState.retrying && (
+        <p className="notice" role="status">
+          Reconnecting to the clinic. Attempt {retryState.attempt} of {retryState.total}. Please
+          wait before trying again.
+        </p>
+      )}
+      {loadError && (
+        <Notice retry={() => loadQueue({ silent: !!queue })}>
+          {queue ? 'Updates interrupted. Showing the last known queue. ' : ''}
+          {loadError}
+        </Notice>
+      )}
+      {actionError && <Notice>{actionError}</Notice>}
+      {isLoading && !queue && <Loading>Loading today’s queue…</Loading>}
+      {queue && (
+        <div className="desk-grid">
+          <div className="desk-top">
+            <Consultation
+              active={servingToken}
+              next={nextToken}
+              onAction={handleTokenAction}
+              onCall={handleCallNext}
+              busy={busy}
+            />
+            {!followUpFor && undo}
+            <a className="jump-to-list" href="#patients">
+              View waiting list ({waitingTokens.length}) ↓
+            </a>
+            {successMessage && !issuedToken && (
+              <p className="success" role="status">
+                {successMessage}
+              </p>
+            )}
+          </div>
+          <aside className="desk-side" aria-label="Registration and daily totals">
+            <Registration
+              form={form}
+              errors={formErrors}
+              inputRef={nameInputRef}
+              busy={busy}
+              adding={isAdding}
+              update={updateFormField}
+              onSubmit={handleAddPatient}
+            />
+            <section className="panel totals">
+              <h2>Today’s overview</h2>
+              <dl>
+                <div>
+                  <dt>
+                    <Ticket />
+                    Tokens issued
+                  </dt>
+                  <dd>{todayTotals.total}</dd>
+                </div>
+                <div>
+                  <dt>
+                    <Users />
+                    Waiting
+                  </dt>
+                  <dd>{waitingTokens.length}</dd>
+                </div>
+                <div>
+                  <dt>
+                    <CheckCheck />
+                    Completed
+                  </dt>
+                  <dd>{todayTotals.seen}</dd>
+                </div>
+                <div>
+                  <dt>
+                    <UserRoundX />
+                    No shows
+                  </dt>
+                  <dd>{todayTotals.noShow}</dd>
+                </div>
+                <div>
+                  <dt>
+                    <Clock3 />
+                    Per patient
+                  </dt>
+                  <dd>{pace ? `${pace} min` : '—'}</dd>
+                </div>
+              </dl>
+              {paceNote && <p>{paceNote}</p>}
+              {autoReminders && reminderLead > 0 && (
+                <p>
+                  <CalendarCheck />
+                  Reminders at {reminderLead} ahead
+                </p>
+              )}
+            </section>
+          </aside>
+          <PatientList
+            waiting={waitingTokens}
+            missed={noShowTokens}
+            onShare={setIssuedToken}
+            onReturn={handlePushBack}
+            busy={busy}
+          />
+        </div>
+      )}
+      {issuedToken && (
+        <TokenHandoff
+          key={issuedToken.id}
+          token={issuedToken}
+          clinicName={clinic.name}
+          doctorName={clinic.doctor}
+          address={clinic.address}
+          phone={clinic.phone}
+          mapsUrl={clinic.mapsUrl}
+          slug={slug}
+          onDismiss={() => setIssuedToken(null)}
+        />
+      )}
+      {followUpFor && (
+        <Dialog title="Schedule a follow-up?" onClose={skipFollowUp} busy={isSavingFollowUp}>
+          {undo}
+          <FollowUpPrompt
+            token={followUpFor}
+            isSaving={isSavingFollowUp}
+            error={followUpError}
+            onSave={handleSaveFollowUp}
+            onSkip={skipFollowUp}
+          />
+        </Dialog>
+      )}
+    </StaffShell>
+  )
 }
 export default StaffDashboard

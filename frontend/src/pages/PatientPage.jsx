@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { getTokenStatus } from '../api/queue'
-import {Languages, RefreshCw} from 'lucide-react'
-import {Brand,Contact,Identity,Loading,Notice} from '../components/UI'
-import {messages,patientView} from '../lib/patient'
+import { getTokenStatus, onRetry } from '../api/queue'
+import { Languages, RefreshCw } from 'lucide-react'
+import { Brand, Contact, Identity, Loading, Notice } from '../components/UI'
+import { messages, patientView } from '../lib/patient'
 import '../styles/patient.css'
 import { formatClock } from '../lib/datetime'
 
@@ -38,17 +38,22 @@ function getPollIntervalMs(status, patientsAhead) {
 
 function PatientPage() {
   const { slug, tokenId } = useParams()
-  const [language,setLanguage]=useState('en')
+  const [language, setLanguage] = useState('en')
   const mountedRef = useRef(false)
   const [status, setStatus] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
+  const [retrying, setRetrying] = useState(false)
+  useEffect(() => onRetry((state) => setRetrying(state.retrying)), [])
+  const running = useRef(false)
   const statusRef = useRef(null)
   const aheadRef = useRef(0)
   const timerRef = useRef(null)
 
   const loadStatus = useCallback(
     async ({ silent = false } = {}) => {
+      if (running.current) return
+      running.current = true
       if (!silent) {
         setIsLoading(true)
       }
@@ -66,9 +71,10 @@ function PatientPage() {
         setLoadError('')
       } catch (error) {
         if (mountedRef.current) {
-          setLoadError(error.status||'offline')
+          setLoadError(error.status || 'offline')
         }
       } finally {
+        running.current = false
         if (mountedRef.current && !silent) {
           setIsLoading(false)
         }
@@ -104,6 +110,7 @@ function PatientPage() {
 
     const onVisible = () => {
       if (
+        !running.current &&
         document.visibilityState === 'visible' &&
         !TERMINAL_STATUSES.has(statusRef.current)
       ) {
@@ -121,42 +128,79 @@ function PatientPage() {
     }
   }, [loadStatus])
 
-const t=messages[language]
-  const other=language==='en'?'hi':'en'
-  const {clinic,token}=status||{}
-  const waiting=token?.status==='waiting'
-  const active=waiting||token?.status==='in_progress'
-  const person=token?.patient_name?.trim().split(/\s+/)[0]
-  const view=token && patientView(status,language,formatClock(status.estimated_ready_at))
-  const stale=Boolean(loadError)
-  return <main className="patient-page" lang={language}>
-    <header>
-      {clinic?<Identity name={clinic.name||t.clinic} doctor={clinic.doctor_name}/>:<Brand/>}
-      <button className="language" lang={other} onClick={()=>setLanguage(other)}><Languages/>{t.language}</button>
-    </header>
-    {isLoading && !token && <Loading hint={t.wait}>{t.loading}</Loading>}
-    {(stale || (!isLoading && !token)) && <Notice label={t.retry} retry={()=>loadStatus({silent:!!token})}>
-      {token?t.stale:loadError===404||!loadError?t.missing:t.offline}
-    </Notice>}
-    {token && <div className="ticket panel" aria-live="polite">
-      <section className="my-token">
-        <div><p>{t.token}</p><strong>#{token.token_number}</strong></div>
-        {!stale && <span className={`status-pill status-pill-${token.status}`}>{t[token.status]}</span>}
-      </section>
-      {!stale && <>
-        <section className="advice">
-          {person && <p>{t.hello(person)}</p>}
-          <h2>{view.title}</h2>
-          <p>{view.note}</p>
-        </section>
-        {waiting && <dl className="facts">
-          <div><dt>{t.now}</dt><dd>{status.current_token_number?`#${status.current_token_number}`:'—'}</dd></div>
-          <div><dt>{t.estimate}</dt><dd>{view.time}</dd></div>
-        </dl>}
-      </>}
-    </div>}
-    {active && !stale && <p className="automatic"><RefreshCw size={15}/>{t.auto}</p>}
-    <Contact clinic={clinic} call={t.call} directions={t.directions}/>
-  </main>
+  const t = messages[language]
+  const other = language === 'en' ? 'hi' : 'en'
+  const { clinic, token } = status || {}
+  const waiting = token?.status === 'waiting'
+  const active = waiting || token?.status === 'in_progress'
+  const person = token?.patient_name?.trim().split(/\s+/)[0]
+  const view = token && patientView(status, language, formatClock(status.estimated_ready_at))
+  const stale = Boolean(loadError || (token && retrying))
+  return (
+    <main className="patient-page" lang={language}>
+      <header>
+        {clinic ? (
+          <Identity name={clinic.name || t.clinic} doctor={clinic.doctor_name} />
+        ) : (
+          <Brand />
+        )}
+        <button className="language" lang={other} onClick={() => setLanguage(other)}>
+          <Languages />
+          {t.language}
+        </button>
+      </header>
+      {isLoading && !token && <Loading hint={t.wait}>{t.loading}</Loading>}
+      {(stale || (!isLoading && !token)) && (
+        <Notice label={t.retry} retry={retrying ? null : () => loadStatus({ silent: !!token })}>
+          {token ? t.stale : loadError === 404 || !loadError ? t.missing : t.offline}
+        </Notice>
+      )}
+      {token && (
+        <div className="ticket panel" aria-live="polite">
+          <section className="my-token">
+            <div>
+              <p>{t.token}</p>
+              <strong>#{token.token_number}</strong>
+            </div>
+            {!stale && (
+              <span className={`status-pill status-pill-${token.status}`}>
+                {t[token.status]}
+              </span>
+            )}
+          </section>
+          {!stale && (
+            <>
+              <section className="advice">
+                {person && <p>{t.hello(person)}</p>}
+                <h2>{view.title}</h2>
+                <p>{view.note}</p>
+              </section>
+              {waiting && (
+                <dl className="facts">
+                  <div>
+                    <dt>{t.now}</dt>
+                    <dd>
+                      {status.current_token_number ? `#${status.current_token_number}` : '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t.estimate}</dt>
+                    <dd>{view.time}</dd>
+                  </div>
+                </dl>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      {active && !stale && (
+        <p className="automatic">
+          <RefreshCw size={15} />
+          {t.auto}
+        </p>
+      )}
+      <Contact clinic={clinic} call={t.call} directions={t.directions} />
+    </main>
+  )
 }
 export default PatientPage

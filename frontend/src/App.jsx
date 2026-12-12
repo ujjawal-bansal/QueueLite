@@ -2,32 +2,65 @@ import { lazy, Suspense, useEffect } from 'react'
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom'
 import HomePage from './pages/HomePage'
 import NotFoundPage from './pages/NotFoundPage'
-import {Loading} from './components/UI'
+import { Loading } from './components/UI'
 
-const RequireStaff = lazy(()=>import('./components/RequireStaff'))
-const StaffDashboard = lazy(()=>import('./pages/StaffDashboard'))
-const ReportPage = lazy(()=>import('./pages/ReportPage'))
-const FollowUpsPage = lazy(()=>import('./pages/FollowUpsPage'))
-const PatientPage = lazy(()=>import('./pages/PatientPage'))
-const BoardPage = lazy(()=>import('./pages/BoardPage'))
+const RequireStaff = lazy(() => import('./components/RequireStaff'))
+const StaffDashboard = lazy(() => import('./pages/StaffDashboard'))
+const ReportPage = lazy(() => import('./pages/ReportPage'))
+const FollowUpsPage = lazy(() => import('./pages/FollowUpsPage'))
+const PatientPage = lazy(() => import('./pages/PatientPage'))
+const BoardPage = lazy(() => import('./pages/BoardPage'))
 
-function Pages(){
-  const {pathname}=useLocation()
-  useEffect(()=>{
-    window.scrollTo(0,0)
-  },[pathname])
-  return <Suspense fallback={<main className="center-page"><Loading hint="Opening QueueLite…"/></main>}>
-    <Routes key={pathname}>
-      <Route path="/" element={<HomePage />} />
-      <Route path="/staff/:slug" element={<RequireStaff><StaffDashboard/></RequireStaff>}/>
-      <Route path="/staff/:slug/today" element={<RequireStaff><ReportPage/></RequireStaff>}/>
-      <Route path="/staff/:slug/follow-ups" element={<RequireStaff><FollowUpsPage/></RequireStaff>}/>
-      <Route path="/q/:slug/:tokenId" element={<PatientPage />} />
-      <Route path="/board/:slug" element={<BoardPage />} />
-      <Route path="*" element={<NotFoundPage />} />
-    </Routes>
-  </Suspense>
+function Pages() {
+  const { pathname } = useLocation()
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [pathname])
+  return (
+    <Suspense
+      fallback={
+        <main className="center-page">
+          <Loading hint="Opening QueueLite…" />
+        </main>
+      }
+    >
+      <Routes key={pathname}>
+        <Route path="/" element={<HomePage />} />
+        <Route
+          path="/staff/:slug"
+          element={
+            <RequireStaff>
+              <StaffDashboard />
+            </RequireStaff>
+          }
+        />
+        <Route
+          path="/staff/:slug/today"
+          element={
+            <RequireStaff>
+              <ReportPage />
+            </RequireStaff>
+          }
+        />
+        <Route
+          path="/staff/:slug/follow-ups"
+          element={
+            <RequireStaff>
+              <FollowUpsPage />
+            </RequireStaff>
+          }
+        />
+        <Route path="/q/:slug/:tokenId" element={<PatientPage />} />
+        <Route path="/board/:slug" element={<BoardPage />} />
+        <Route path="*" element={<NotFoundPage />} />
+      </Routes>
+    </Suspense>
+  )
 }
 export default function App() {
-  return <BrowserRouter><Pages/></BrowserRouter>
+  return (
+    <BrowserRouter>
+      <Pages />
+    </BrowserRouter>
+  )
 }
