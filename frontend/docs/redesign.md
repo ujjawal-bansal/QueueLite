@@ -8,7 +8,7 @@ Work starts at ef282ea on main. All fixtures under tests/browser are synthetic. 
 - [x] Shared layout, typography, status and dialog components
 - [x] Reception, registration, QR and missed visits
 - [x] Public board and patient tracker
-- [ ] Clinic home, access, report and follow-up pages
+- [x] Clinic home, access, report and follow-up pages
 - [ ] Verify screenshots, flows, bundle, accessibility and narrow screens
 
 ## Priorities
