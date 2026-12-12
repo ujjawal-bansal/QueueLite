@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import {
   cancelFollowUp,
   completeFollowUp,
@@ -7,7 +7,10 @@ import {
   getFollowUps,
 } from '../api/queue'
 import { buildFollowUpMessage, smsHref, whatsappHref } from '../lib/handoff'
-import Skeleton from '../components/Skeleton'
+import StaffShell from '../components/StaffShell'
+import {Loading,Notice,Confirm} from '../components/UI'
+import {MessageCircle, MessageSquare, Check, Info} from 'lucide-react'
+import '../styles/records.css'
 import { formatDayDate } from '../lib/datetime'
 
 function describeDue(daysUntil) {
@@ -33,7 +36,7 @@ function describeDue(daysUntil) {
 const GROUPS = [
   { key: 'overdue', label: 'Overdue', match: (f) => f.days_until < 0 },
   { key: 'today', label: 'Due today', match: (f) => f.days_until === 0 },
-  { key: 'soon', label: 'This week', match: (f) => f.days_until > 0 && f.days_until <= 7 },
+  { key: 'soon', label: 'Next 7 days', match: (f) => f.days_until > 0 && f.days_until <= 7 },
   { key: 'later', label: 'Later', match: (f) => f.days_until > 7 },
 ]
 
@@ -44,6 +47,8 @@ function FollowUpsPage() {
   const [clinic, setClinic] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
+  const [choice,setChoice]=useState(null)
+  const [feedback,setFeedback]=useState('')
   const [pendingId, setPendingId] = useState(null)
 
   const load = useCallback(async () => {
@@ -98,6 +103,9 @@ function FollowUpsPage() {
       return
     }
 
+    setChoice(null)
+    setFeedback('')
+    setLoadError('')
     setPendingId(followUp.id)
 
     const request = action === 'done' ? completeFollowUp : cancelFollowUp
@@ -108,8 +116,10 @@ function FollowUpsPage() {
 
     try {
       await request(slug, followUp.id)
+      if(mountedRef.current)setFeedback(action==='done'?'Return visit recorded.':'Follow-up cancelled.')
     } catch (error) {
       if (mountedRef.current) {
+        if(error.status===401){window.location.reload();return}
         setFollowUps(previous)
         setLoadError(error.message)
       }
@@ -132,35 +142,28 @@ function FollowUpsPage() {
     })
 
   return (
-    <main className="report-page">
-      <header className="clinic-header">
-        <div>
-          <h1>Follow-ups</h1>
-          <p>{followUps.length} open</p>
-        </div>
-        <div className="header-side">
-          <div className="header-actions">
-            <Link className="signout-button" to={`/staff/${slug}`}>
-              Back to Queue
-            </Link>
-          </div>
-        </div>
-      </header>
-
-      {loadError ? <p className="error-banner">{loadError}</p> : null}
-      {isLoading ? <Skeleton rows={3} /> : null}
-
+    <StaffShell title="Follow-ups" subtitle={isLoading||loadError?'':followUps.length+' open'}>
+      {loadError && <Notice retry={load}>{loadError}</Notice>}
+      {isLoading && <Loading>Loading follow-ups…</Loading>}
+      {feedback && <p className="feedback" role="status">{feedback}</p>}
+      {choice && <Confirm
+        title={choice.action==='done'?'Record a return visit?':'Cancel this follow-up?'}
+        action={choice.action==='done'?'Record return':'Cancel follow-up'}
+        danger={choice.action==='cancel'}
+        onConfirm={()=>handleUpdate(choice.item,choice.action)}
+        onCancel={()=>setChoice(null)}>
+        {choice.item.patient_name} will leave the open list. No message will be sent.
+      </Confirm>}
       {/* Nothing is sent automatically. This is the clinic's own list to work
           through, and the buttons on each patient open the desk's WhatsApp or
           SMS with the message ready to send. */}
       {!isLoading && followUps.length > 0 ? (
         <p className="reminder-note">
-          Patients are not messaged automatically. Use the buttons on each
-          patient to contact them from the clinic&apos;s own WhatsApp or SMS.
+          <Info/> WhatsApp and SMS open a draft with the visit note. Review it before sending.
         </p>
       ) : null}
 
-      {!isLoading && followUps.length === 0 ? (
+      {!isLoading && !loadError && !pendingId && followUps.length === 0 ? (
         <p className="empty-state">No follow-ups scheduled</p>
       ) : null}
 
@@ -192,9 +195,9 @@ function FollowUpsPage() {
                   </span>
                 </div>
 
-                {followUp.note ? (
+                <div className="note-cell">{followUp.note ? (
                   <p className="follow-up-note">{followUp.note}</p>
-                ) : null}
+                ) : null}</div>
 
                 <div className="follow-up-actions">
                   <a
@@ -203,13 +206,13 @@ function FollowUpsPage() {
                     target="_blank"
                     rel="noreferrer"
                   >
-                    WhatsApp
+                    <MessageCircle/>WhatsApp
                   </a>
                   <a
                     className="send-sms"
                     href={smsHref(followUp.patient_phone, messageFor(followUp))}
                   >
-                    SMS
+                    <MessageSquare/>SMS
                   </a>
                 </div>
 
@@ -218,15 +221,15 @@ function FollowUpsPage() {
                     type="button"
                     className="restore-button"
                     disabled={Boolean(pendingId)}
-                    onClick={() => handleUpdate(followUp, 'done')}
+                    onClick={() => setChoice({item:followUp,action:'done'})}
                   >
-                    Came Back
+                    <Check/>Came back
                   </button>
                   <button
                     type="button"
                     className="no-show-button"
                     disabled={Boolean(pendingId)}
-                    onClick={() => handleUpdate(followUp, 'cancel')}
+                    onClick={() => setChoice({item:followUp,action:'cancel'})}
                   >
                     Cancel
                   </button>
@@ -236,7 +239,7 @@ function FollowUpsPage() {
           </ul>
         </section>
       ))}
-    </main>
+    </StaffShell>
   )
 }
 

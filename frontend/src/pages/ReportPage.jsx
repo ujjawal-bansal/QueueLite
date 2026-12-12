@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import { getQueueToday } from '../api/queue'
-import Skeleton from '../components/Skeleton'
-import { formatToday } from '../lib/datetime'
+import StaffShell from '../components/StaffShell'
+import {Loading,Notice} from '../components/UI'
+import {Download} from 'lucide-react'
+import '../styles/records.css'
 import {
   consultMinutes,
   csvFilename,
@@ -110,27 +112,12 @@ function ReportPage() {
   }
 
   return (
-    <main className="report-page">
-      <header className="clinic-header">
-        <div>
-          <h1>Today&apos;s Report</h1>
-          <p>{formatToday()}</p>
-        </div>
-        <div className="header-side">
-          <div className="header-actions">
-            <Link className="signout-button" to={`/staff/${slug}`}>
-              Back to Queue
-            </Link>
-          </div>
-        </div>
-      </header>
-
-      {loadError ? <p className="error-banner">{loadError}</p> : null}
-      {isLoading ? <Skeleton rows={5} /> : null}
-
-      {!isLoading ? (
+    <StaffShell title="Daily report" subtitle="Today’s visits and consultation times">
+      {loadError && <Notice retry={load}>{loadError}</Notice>}
+      {isLoading && <Loading>Loading today’s report…</Loading>}
+      {queue && (
         <>
-          <section className="queue-stats">
+          <div className="panel report-summary"><section className="queue-stats" aria-label="Visit counts">
             <div>
               <p>Tokens</p>
               <strong>{summary.total}</strong>
@@ -149,7 +136,7 @@ function ReportPage() {
             </div>
           </section>
 
-          <section className="report-meta">
+          <section className="report-meta" aria-label="Visit times">
             <div>
               <p>Typical wait</p>
               <strong>{formatMinutes(summary.medianWait)}</strong>
@@ -159,11 +146,11 @@ function ReportPage() {
               <strong>{formatMinutes(summary.longestWait)}</strong>
             </div>
             <div>
-              <p>With doctor</p>
+              <p>Median consult</p>
               <strong>{formatMinutes(summary.medianConsult)}</strong>
             </div>
             <div>
-              <p>In clinic</p>
+              <p>Median in clinic</p>
               <strong>{formatMinutes(summary.medianTimeInClinic)}</strong>
             </div>
             <div>
@@ -176,8 +163,10 @@ function ReportPage() {
             </div>
           </section>
 
+          </div>
+          <section className="panel report-register" aria-label="Visit register">
           <div className="report-controls">
-            <div className="report-filters" role="group" aria-label="Filter patients">
+            <div className="tabs" role="group" aria-label="Filter patients">
               {FILTERS.map((option) => (
                 <button
                   key={option.key}
@@ -201,7 +190,7 @@ function ReportPage() {
               onClick={handleExport}
               disabled={tokens.length === 0}
             >
-              Export CSV
+              <Download/>Export all CSV
             </button>
           </div>
 
@@ -212,7 +201,7 @@ function ReportPage() {
                 : 'No patients in this group'}
             </p>
           ) : (
-            <ul className="report-list">
+            <ul className="report-list" aria-label="Patients">
               {visible.map((token) => (
                 <li key={token.id} className={`report-row status-${token.status}`}>
                   <div className="report-row-main">
@@ -256,12 +245,13 @@ function ReportPage() {
             </ul>
           )}
 
-          <p className="dashboard-footer">
+          <p className="dashboard-footer" role="status">
             Showing {visible.length} of {tokens.length} tokens issued today.
           </p>
+          </section>
         </>
-      ) : null}
-    </main>
+      )}
+    </StaffShell>
   )
 }
 
