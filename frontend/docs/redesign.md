@@ -9,7 +9,7 @@ Work starts at ef282ea on main. All fixtures under tests/browser are synthetic. 
 - [x] Reception, registration, QR and missed visits
 - [x] Public board and patient tracker
 - [x] Clinic home, access, report and follow-up pages
-- [ ] Verify screenshots, flows, bundle, accessibility and narrow screens
+- [x] Verify screenshots, flows, bundle, accessibility and narrow screens
 
 ## Priorities
 
@@ -18,3 +18,85 @@ Work starts at ef282ea on main. All fixtures under tests/browser are synthetic. 
 3. The board uses 680 px of a 1440 px display. Give the called number the most space. The public endpoint provides recent calls, counts and a single lookup. Never extrapolate the next number from the last call.
 4. Distinguish a failed request from an empty clinic, an uncertain estimate from an appointment, and a closed visit from one that still refreshes.
 5. Replace repeated headers and heavy stacked controls with consistent landmarks, short labels, responsive rows and keyboard-accessible dialogs.
+
+## Before and after
+
+The live home, public board and passcode gate were inspected read-only. All captures below come from local builds with simulated visits, names and phone numbers. The original and new screens use the same scenario. The newer fixture corrects example dates and the number ahead to agree with the desk.
+
+| Screen | Original | Redesign | What changed |
+| --- | --- | --- | --- |
+| Desk, 1440 px | [Before](screens/before-desk-1440.png) | [After](screens/after-desk-1440.png) | At a height of 900 px the old submit button fell below the fold. A parallel registration column keeps both actions in view. |
+| Desk, 390 px | [Before](screens/before-desk-390.png) | [After](screens/after-desk-390.png) | The next visit stays with the current one. A jump link skips the form. |
+| Patient, 390 px | [Before](screens/before-patient-390.png) | [After](screens/after-patient-390.png) | Read your token, what to do and the estimated time without scanning repeated facts. [Hindi at 320 px](screens/after-hindi-320.png) |
+| Board, 1440 px | [Before](screens/before-board-1440.png) | [After](screens/after-board-1440.png) | One large number, separate recent history, counts and last-update warnings. TV mode removes contact and lookup controls. |
+| Home | [Before](screens/before-home-1440.png) | [After](screens/after-home-1440.png) | Clinic details and board access for patients. Staff have a distinct entrance. |
+| Staff access | [Before](screens/before-login-390.png) | [After](screens/after-login-390.png) | Session errors allow a retry. Recovery replaces the passcode form and points staff to the administrator when unavailable. |
+| Daily report | [Before](screens/before-report-1440.png) | [After](screens/after-report-1440.png) | Counts, typical times, filter, individual visits. Export explicitly covers all patients. |
+| Follow-ups | [Before](screens/before-follow-1440.png) | [After](screens/after-follow-1440.png) | Due groups in urgency order. Show notes beside drafts and confirm closing a follow-up. |
+
+The [QR handoff](screens/after-handoff-390.png) opens where staff are working, including when they need to send a link again. The image is generated locally when needed. A failed QR never hides SMS, WhatsApp or the copy action. A failed clipboard operation reveals a selectable link.
+
+## Engineering decisions for review
+
+**One queue, different responsibilities.** Spring chooses who goes in next. The desk renders the server order, including deferred positions. Filtering starts from already indexed rows so the first search match never becomes “next” by mistake. The combined action checks the active and next IDs again when the operator confirms. The endpoint still resolves the actual front patient. A server-side precondition would be needed to eliminate races between separate desks completely.
+
+**Recoverability.** Registration and queue actions cannot overwrite one another while a write is pending. The desk keeps the eight-second undo for Done and No show, including inside the follow-up prompt. Saving a follow-up clears the undo, so restoring the visit cannot leave a scheduled reminder attached by mistake. The confirmation for a combined call directs users to Done when they need to schedule a return.
+
+**Trust in the display.** One stepped-back token can break numeric order. A public display that prints the next integers would misdirect people. The existing public API exposes counts, recent calls and an anonymous look-up. An ordered next-token feed would require a backend change. Previous lookup timers and responses cannot replace a newer selection. The board labels stale data, and the patient ticket suppresses outdated travel instructions.
+
+**Polling and estimates.** Staff refresh every nine seconds with overlapping reads suppressed. The visible board retains ten-second polling. Patient intervals remain 10, 25, 60 or 120 seconds, with visibility and terminal-state checks. The tracker uses the API estimate in IST and flags a possible overrun at closing. With a valid estimate and one to three waiting patients ahead, it suggests leaving for the clinic. This matches the repository’s default reminder threshold. The tracking contract omits custom staff reminder settings and location data. The prompt cannot predict a journey or guarantee a consultation time.
+
+**Shared interface.** The clinic keeps its eye mark. QueueLite’s Q identifies the product. Dark navy (#113540) frames the currently actionable token. Teal (#006C61) identifies primary controls on light surfaces and mint (#89EFD0) marks the next action on navy. Text accompanies status colours. The base stylesheet owns shared controls, focus rings, notices, skeletons and dialog rules. Route styles handle layout. Lucide supplies consistent line icons through named imports. A self-hosted variable DM Sans font gives staff forms consistent metrics. Public visitors use system fonts. The native dialog handles modal semantics and the shared wrapper manages keyboard cycling and dismissal.
+
+## Performance
+
+For a cold visit to each route, the Chromium layout tests collect unique requested assets before interaction. Node gzipSync compresses each production JS and CSS file separately with default settings. WOFF2 bytes are already compressed and shown separately. These are asset sizes in decimal KB. They exclude HTML, API traffic and HTTP headers. They are not wall-clock timings or field measurements.
+
+| First visit | JS + CSS before | JS + CSS after | New font | Total after |
+| --- | ---: | ---: | ---: | ---: |
+| Home | 99.02 | 81.50 | 0 | 81.50 |
+| Patient | 99.02 | 86.05 | 0 | 86.05 |
+| Board | 99.02 | 85.20 | 0 | 85.20 |
+| Sign-in | 99.02 | 82.98 | 0 | 82.98 |
+| Staff desk | 99.02 | 97.00 | 36.93 | 133.93 |
+| Report | 99.02 | 89.85 | 36.93 | 126.78 |
+| Follow-ups | 99.02 | 90.19 | 36.93 | 127.12 |
+
+The old single bundle loaded 93,763 bytes of JS plus 5,260 of CSS everywhere. The patient route dropped 13.1%. The first staff desk visit grew 35.3% including its font. The same hashed font can be reused across staff pages. The Vite build reports the QR generator separately at about 8.9 KB gzip, loaded only on handoff. For an especially bandwidth-limited deployment, system typography on staff screens is the first tradeoff to revisit.
+
+## Verification and handoff
+
+From the frontend directory, use Node 22.12+ or 24. The test command builds with a same-origin API URL and serves the output on loopback. Tests intercept the clinic API and block non-local traffic. A preview connected to the standard Vercel rewrite may still use the real clinic API. Avoid entering test patients on that deployment.
+
+```sh
+npm ci
+npm run lint
+npm test
+npm run build
+npx playwright install chromium
+npm run test:browser -- --fully-parallel --workers=3
+```
+
+- Clean install, lint, 35 Node tests and the Vite production build passed. All 26 Chromium tests passed using the local Chromium executable through CHROMIUM_PATH.
+- Eight layouts at 320, 360, 390, 480, 768, 1280, 1440, 1920 and 2560 px. All 72 checks passed without horizontal page overflow. Screenshots were reviewed at phone, tablet and desktop sizes.
+- Axe reported no violations for the selected WCAG 2.0, 2.1 and 2.2 A/AA rule tags at 390 and 1440 px across the eight layouts. The keyboard check caught a reverse-tab escape and now verifies cycling, Escape and focus restoration. No unexpected console errors in the layout checks. A 401 is expected for a signed-out session.
+- Tested sign-in, recovery unavailable, sign-out and expiry, token creation and reopening, QR generation and draft destinations, call, no-show, undo, push-back, completion, schedule failure and retry, follow-up confirmation, CSV download, delayed or failed requests, changed queues, empty and 120-patient days, tracker language and polling, stale links, anonymous lookups and TV mode.
+- Production staff actions, actual cookie issuance by Spring, message delivery, device QR scanning, physical TV legibility, Safari, real screen readers and clinical usability sessions remain unverified. Test these with clinic staff on a separate staging API and validate the Hindi copy with local readers before release.
+
+## Public interface references
+
+The design review used public product surfaces, feature overviews, interface guides and component examples. The last column records what was applied in QueueLite.
+
+| Reference | Design question | Decision |
+| --- | --- | --- |
+| [Linear](https://linear.app/docs/display-options) | How much belongs on a row? | Keep identity, position, time and handoff. Omit secondary fields on phones. |
+| [Stripe](https://docs.stripe.com/dashboard/basics) | How do staff inspect a record? | Open details from the row and label the scope of exports. |
+| [Vercel](https://vercel.com/docs/deployments/managing-deployments) | How can status narrow a long record list? | Put status filters directly above the register. |
+| [Notion](https://www.notion.com/help/views-filters-and-sorts) | Can two views share the same data? | Derive waiting and missed groups from one queue snapshot. |
+| [Cliniko](https://www.cliniko.com/features/) | When is a return visit easiest to arrange? | Offer common intervals at completion. |
+| [Zocdoc](https://www.zocdoc.com/) | What does a patient need to recognise? | Lead with clinic and doctor, then the immediate action. |
+| [Doctolib](https://www.doctolib.fr/) | Where should help live? | Keep phone and directions near the visit. |
+| [Cal.com](https://cal.com/) | How should time be presented? | Display a short local time and make uncertainty explicit. |
+| [NHS](https://service-manual.nhs.uk/design-system/components/action-link) | How does a visitor enter a service? | One direct action leads to the board. |
+| [GOV.UK](https://design-system.service.gov.uk/components/tag/) | Which labels can users press? | Separate status labels from controls and use words alongside colour. |
+| [Qminder](https://www.qminder.com/features/waiting-room-tv/) | What needs to be readable across a room? | Give the called token the largest area and remove interaction controls in TV mode. |
