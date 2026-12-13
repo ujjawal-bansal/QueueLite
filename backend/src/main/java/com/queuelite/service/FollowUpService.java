@@ -40,8 +40,8 @@ public class FollowUpService {
                 .findFirst()
                 .orElseThrow(() -> ApiException.notFound("Token not found"));
 
-        Token updated = tokens.setFollowUp(token.id(), IstTime.addDays(days, queue.now()), note.isEmpty() ? null : note)
-                .orElseThrow(() -> ApiException.notFound("Token not found"));
+        Token updated = tokens.setFollowUp(clinic.id(), token.id(), IstTime.addDays(days, queue.now()), note.isEmpty() ? null : note)
+                .orElseThrow(() -> new ApiException(org.springframework.http.HttpStatus.CONFLICT, "Visit changed. Refresh before scheduling."));
 
         queue.invalidate(clinic.id());
         log.info("follow-up scheduled tokenNumber={} days={}", token.tokenNumber(), days);

@@ -64,7 +64,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleUnexpected(Exception error, HttpServletRequest request) {
-        log.error("request failed path={}", request.getRequestURI(), error);
+        log.error("request failed type={}", error.getClass().getSimpleName());
 
         // Internal failures must not leak stack traces or driver messages.
         String message = config.isProduction()

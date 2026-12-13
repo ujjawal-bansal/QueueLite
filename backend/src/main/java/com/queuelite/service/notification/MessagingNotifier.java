@@ -44,7 +44,7 @@ public class MessagingNotifier implements Notifier {
     @Override
     public boolean notifyTokenIssued(String phone, String clinicName, int tokenNumber, String slug, UUID tokenId) {
         if (!config.useWhatsApp()) {
-            log.info("[notifier stub] token issued -> #{} at {}: {}", tokenNumber, clinicName, trackingUrl(slug, tokenId));
+            log.info("[notifier stub] token issued");
             return true;
         }
 
@@ -89,7 +89,7 @@ public class MessagingNotifier implements Notifier {
     @Override
     public boolean replyToPatient(String phone, String body) {
         if (!config.useWhatsApp()) {
-            log.info("[notifier stub] reply -> {}", body);
+            log.info("[notifier stub] reply prepared");
             return true;
         }
         return safely("whatsapp reply", () -> whatsapp.sendText(phone, body));
@@ -104,7 +104,7 @@ public class MessagingNotifier implements Notifier {
             send.run();
             return true;
         } catch (Exception error) {
-            log.error("{} failed: {}", label, error.getMessage());
+            log.error("{} failed: {}", label, error.getClass().getSimpleName());
             return false;
         }
     }
