@@ -3,12 +3,16 @@ import { Check, UserRoundX, ArrowRight, Stethoscope, MoveRight } from 'lucide-re
 import { Confirm } from './UI'
 import { visitUnchanged } from '../lib/queueState'
 
-export default function Consultation({ active, next, busy, onAction, onCall }) {
+export default function Consultation({ active, next, busy, paused, onAction, onCall }) {
   const [confirm, setConfirm] = useState(null)
   // A poll can replace either patient while the confirmation is open.
   const changed =
     confirm &&
-    (!active || !visitUnchanged([active], confirm.active) || confirm.next !== next?.id || busy)
+    (!active ||
+      !visitUnchanged([active], confirm.active) ||
+      confirm.next !== next?.id ||
+      busy ||
+      paused)
   function call() {
     if (active) setConfirm({ active, next: next.id })
     else onCall()
@@ -56,8 +60,14 @@ export default function Consultation({ active, next, busy, onAction, onCall }) {
             <span>Nobody waiting</span>
           )}
         </div>
-        <button className="call" disabled={busy || !next} onClick={call}>
-          {busy ? 'Updating…' : active ? 'Finish & call next' : 'Call next'}
+        <button className="call" disabled={busy || !next || paused} onClick={call}>
+          {paused
+            ? 'Calls paused'
+            : busy
+              ? 'Updating…'
+              : active
+                ? 'Finish & call next'
+                : 'Call next'}
           <ArrowRight />
         </button>
       </div>

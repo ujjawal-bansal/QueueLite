@@ -12,6 +12,7 @@ import {
   formatMinutes,
   statusLabel,
   summariseDay,
+  arrivalMetrics,
   toCsv,
   waitedMinutes,
 } from '../lib/report'
@@ -29,7 +30,7 @@ function matchesFilter(token, filter) {
   }
 
   if (filter === 'open') {
-    return token.status === 'waiting' || token.status === 'in_progress'
+    return ['waiting', 'in_progress', 'reserved'].includes(token.status)
   }
 
   return token.status === filter
@@ -89,6 +90,7 @@ function ReportPage() {
     () => [...(queue?.tokens || [])].sort((a, b) => a.token_number - b.token_number),
     [queue],
   )
+  const arrivals = useMemo(() => arrivalMetrics(tokens), [tokens])
   const summary = useMemo(() => summariseDay(tokens), [tokens])
   const visible = useMemo(
     () => tokens.filter((token) => matchesFilter(token, filter)),
@@ -163,6 +165,55 @@ function ReportPage() {
               </div>
             </section>
           </div>
+          {arrivals.remote || arrivals.measured ? (
+            <section className="panel arrival-report">
+              <h2>Arrival and waiting time</h2>
+              <div className="report-meta">
+                <div>
+                  <p>Remote registrations</p>
+                  <strong>
+                    {arrivals.remote} of {tokens.length}
+                  </strong>
+                </div>
+                <div>
+                  <p>Awaiting arrival</p>
+                  <strong>{arrivals.pending}</strong>
+                </div>
+                <div>
+                  <p>Cancelled</p>
+                  <strong>{arrivals.cancelled}</strong>
+                </div>
+                <div>
+                  <p>Median before check-in</p>
+                  <strong>{formatMinutes(arrivals.virtual)}</strong>
+                </div>
+                <div>
+                  <p>Median on site</p>
+                  <strong>{formatMinutes(arrivals.median)}</strong>
+                </div>
+                <div>
+                  <p>90th percentile on site</p>
+                  <strong>{formatMinutes(arrivals.p90)}</strong>
+                </div>
+              </div>
+              <p>
+                {arrivals.arrived} remote{' '}
+                {arrivals.arrived === 1 ? 'patient has' : 'patients have'} checked in. We
+                measured on-site waits for {arrivals.measured}{' '}
+                {arrivals.measured === 1 ? 'visit' : 'visits'} with both a check-in and a call.
+                Desk registration counts as arrival.
+              </p>
+              {arrivals.observed > 0 && (
+                <p className="arrival-outcome">
+                  <strong>
+                    {arrivals.passed} of {arrivals.observed}
+                  </strong>{' '}
+                  recorded remote check-ins happened after a later number had been called.
+                  {arrivals.passed > 0 && ' Late arrivals joined at the back.'}
+                </p>
+              )}
+            </section>
+          ) : null}
           <section className="panel report-register" aria-label="Visit register">
             <div className="report-controls">
               <div className="tabs" role="group" aria-label="Filter patients">

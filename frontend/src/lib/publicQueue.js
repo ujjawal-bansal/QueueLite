@@ -1,4 +1,11 @@
-const knownStatus = new Set(['waiting', 'in_progress', 'no_show', 'done'])
+const knownStatus = new Set([
+  'waiting',
+  'in_progress',
+  'no_show',
+  'done',
+  'reserved',
+  'cancelled',
+])
 const isNumber = (value) => Number.isSafeInteger(value) && value > 0
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0
 const isCurrent = (value) => value === null || isNumber(value)
@@ -17,7 +24,7 @@ function validVisit(token, stats) {
   return (
     isNumber(token?.token_number) &&
     knownStatus.has(token.status) &&
-    (token.status !== 'waiting' || isCount(stats.patients_ahead))
+    (!['waiting', 'reserved'].includes(token.status) || isCount(stats.patients_ahead))
   )
 }
 

@@ -21,7 +21,10 @@ public class ClinicRepository {
             rs.getString("maps_url"),
             rs.getString("opens_at"),
             rs.getString("closes_at"),
-            (Integer) rs.getObject("avg_consult_minutes"));
+            (Integer) rs.getObject("avg_consult_minutes"),
+            rs.getTimestamp("paused_until") == null ? null : rs.getTimestamp("paused_until").toInstant(),
+            rs.getObject("closed_on", java.time.LocalDate.class),
+            rs.getInt("policy_version"));
 
     private final JdbcClient jdbc;
 

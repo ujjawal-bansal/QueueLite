@@ -149,3 +149,97 @@
   font-size: 1rem;
   color: var(--teal);
 }
+.remote-form,
+.arrival-plan:not([hidden]) {
+  padding: var(--pad);
+  display: grid;
+  gap: 14px;
+}
+.remote-form p,
+.arrival-plan p {
+  color: var(--muted);
+  font-size: 0.98rem;
+}
+.remote-form h2,
+.arrival-plan h2 {
+  font-size: 1.26rem;
+}
+.remote-form label,
+.arrival-plan label {
+  display: grid;
+  gap: 6px;
+}
+.remote-form .consent-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  font-weight: 500;
+}
+.consent-row input {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  min-height: 0;
+  accent-color: var(--teal);
+}
+.arrival-plan {
+  margin-top: 16px;
+}
+.arrival-plan > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.arrival-plan strong {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--tint);
+  color: var(--dark);
+  font-size: 1.1rem;
+}
+.arrival-plan input,
+.remote-form input {
+  min-width: 0;
+}
+.mute {
+  text-align: center;
+  margin: 14px 0;
+}
+.facts .estimate-time {
+  text-wrap: balance;
+  font-size: clamp(1rem, 4.2vw, 1.15rem);
+}
+.trip-check {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  background: var(--tint);
+  border-radius: 12px;
+}
+.trip-check strong {
+  display: block;
+  font-size: 1.35rem;
+  color: var(--navy);
+}
+.trip-check span {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.trip-check > div:empty {
+  display: none;
+}
+.trip-check .trip-warning,
+.trip-check .trip-fit {
+  padding: 12px;
+  border-radius: 8px;
+  color: var(--navy);
+  font-weight: 600;
+  background: var(--sand);
+}
+.trip-check .trip-fit {
+  background: var(--mint);
+}
+.trip-check a {
+  margin-top: 10px;
+  width: 100%;
+}

@@ -1,5 +1,9 @@
 # QueueLite
 
+> **OPD automation branch · awaiting review.** See the [engineering report](docs/opd/README.md),
+> [synthetic evaluation](docs/opd/EVALUATION.md) and [pilot and rollback plan](docs/opd/PILOT.md).
+> Requires schema 007 and a coordinated client and server release. Live links below refer to the existing release.
+
 Walk-in token queue for **Dev Eye Care**, Civil Lines, Moradabad
 (Dr. Sachin Dev). The front desk issues numbered tokens; patients follow their
 turn from a link, a public board, or by messaging the clinic on WhatsApp,
@@ -153,18 +157,14 @@ live database proved unreliable. Now:
 
 1. `token_day` is a **column**, written when the token is issued, so the clinic
    day is stored once rather than derived by two systems that can disagree.
-2. The API reads the highest number for that day and inserts the next.
-3. A **unique index on `(clinic_id, token_day, token_number)`** is the actual
-   guarantee. A duplicate is refused by the database rather than handed to a
-   patient; the API retries on the collision a genuine race produces.
+2. The writer locks the clinic row, checks the request ID, duplicate and capacity, then allocates the next number.
+3. Unique indexes enforce one number per clinic and day, one visit per registration key within a clinic and one active consultation per clinic and day.
 
-The Java API expects migration 006 (`token_day`) to be in place. The Node API
-carried a fallback for databases without it; that gap is long closed on the
-live database, so the fallback was not carried over.
+Existing databases require migration 007 after 006. Use a separate test database to rehearse the [upgrade](docs/opd/PILOT.md).
 
 ### Reminders
 
-Position decides who hears from the clinic, not which button staff pressed:
+Only opted-in waiting visits qualify for automatic reminders. Remote registration leaves messages off.
 
 | Rung | When | Message |
 |---|---|---|
@@ -174,31 +174,12 @@ Position decides who hears from the clinic, not which button staff pressed:
 The turn notification alone is no use to someone waiting at home: it arrives
 when they already need to be in the room.
 
-Every reminder is **claimed in Postgres before it is sent**, so a retried
-request, an undone mis-tap, or the two instances a redeploy briefly runs cannot
-message the same patient twice. A send that genuinely fails hands the claim
-back and is retried on the next queue movement, because losing a patient's only
-notification is worse than a duplicate.
-
-Reminders run off the request path. Waiting on four WhatsApp calls would put
-that delay on every Call In tap.
+Postgres claims a reminder before dispatch. A reported failure releases its claim for another attempt on queue activity. A provider timeout can hide actual delivery. Review the [delivery limits](docs/opd/README.md) before enabling WhatsApp.
 
 ### Wait estimates
 
-Every estimate is `clinics.avg_consult_minutes` (15) multiplied by the number
-of patients ahead, shown as a **clock time** rather than a minute count,
-because "around 3:40 pm" answers "can I go and eat first" and "240 minutes"
-does not.
-
-`USE_MEASURED_PACE=true` replaces that with the median gap between real
-call-ins, falling back to the last seven days before today has enough to
-measure. Off by default: a run of quick reviews at 9am produces a
-confident-looking figure that says nothing about the afternoon, and the desk
-repeats it to patients as though it were a promise.
-
-An estimate landing more than half an hour past closing is never quoted. The
-patient is told to check with the desk, and the desk sees it at the counter
-while the patient is still standing there.
+The [forecast](docs/opd/EVALUATION.md) includes the current visit, opening time, a pause, and people waiting ahead. It gives a range. The tracker asks people to contact reception if the upper end exceeds closing time.
+With `USE_MEASURED_PACE=true`, eligible call gaps from today or seven previous days can replace the clinic's configured pace. The default is off.
 
 ### Late patients
 
@@ -219,22 +200,22 @@ when called. The flow is:
 
 ## Data model
 
-Two tables. A follow-up is not a third: it belongs to the visit it was given
-at, and the patient's name and number are already on that row, so nothing is
-copied and nothing can drift out of step.
+Three active tables. Follow-ups stay on the visit. `opd_invites` holds short-lived, single-use registration digests and their redemption records.
 
 **`clinics`**, one row per deployment. Name, doctor, address, phone, map link,
 opening hours and `avg_consult_minutes` all live here, so changing any of them
 takes effect without a deploy.
 
-**`tokens`**, one row per patient per day.
+**`tokens`**, one row per issued visit.
 
 | Column | Purpose |
 |---|---|
 | `token_number` | what the patient is told, restarts daily |
 | `token_day` | the Kolkata day it counts towards, stored not derived |
-| `status` | `waiting`, `in_progress`, `done`, `no_show` |
-| `queue_position` | set only when a patient is pushed back |
+| `status` | `reserved`, `waiting`, `in_progress`, `done`, `no_show`, `cancelled` |
+| `registration_key`, `revision` | retry identity and version of a visit |
+| `remote`, `checked_in_at`, `passed_at_check_in`, `notify_allowed` | source, arrival, order at check-in and messaging preference |
+| `queue_position` | effective rank for deferred visits and late arrivals |
 | `called_in_at`, `completed_at` | when they were called and when the visit ended |
 | `heads_up_sent_at`, `turn_notified_at` | reminder claims, one send each |
 | `follow_up_due_on`, `follow_up_note`, `follow_up_status` | the doctor's instruction to come back |
@@ -260,6 +241,11 @@ All responses are `{ success, data }` or `{ success, error }`.
 | `GET` | `/api/auth/session` | staff |
 | `GET` | `/api/clinics/:slug/queue/today` | **staff** |
 | `POST` | `/api/clinics/:slug/tokens` | **staff** |
+| `POST` | `/api/clinics/:slug/invitations` or `/availability` | **staff** |
+| `POST` | `/api/clinics/:slug/join/preview` | unused private invitation |
+| `POST` | `/api/clinics/:slug/join` | invitation and consent |
+| `POST` | `/api/clinics/:slug/tokens/:id/mute` | tracking link |
+| `PATCH` | `/api/clinics/:slug/tokens/:id/check-in` or `/cancel` | **staff** |
 | `POST` | `/api/clinics/:slug/call-next` | **staff** |
 | `PATCH` | `/api/clinics/:slug/tokens/:id/call-in` \| `/done` \| `/no-show` \| `/restore` \| `/push-back` | **staff** |
 | `GET` | `/api/clinics/:slug/follow-ups` | **staff** |
@@ -298,7 +284,9 @@ list.
 | `APP_ENV` | `development` | `production` turns on secure cookies and JSON logs (`NODE_ENV` is still read) |
 | `CLINIC_SLUG` | `dev-eye-care` | the one clinic this deployment serves |
 | `FRONTEND_URL` | none | CORS allow-list *and* the base of every tracking link |
-| `AVG_CONSULT_MINUTES` | `15` | minutes per patient; every estimate is built from this |
+| `AVG_CONSULT_MINUTES` | `15` | fallback minutes per patient |
+| `OPD_REMOTE_LIMIT` | `20` | max remote registrations per IST day, zero disables |
+| `OPD_DAILY_LIMIT` | `0` | max total tokens per IST day, zero disables this cap |
 | `USE_MEASURED_PACE` | `false` | override that with today's measured pace |
 | `REMINDER_LEAD_PATIENTS` | `3` | how far ahead the "heading over" message goes; `0` disables |
 | `SESSION_TTL_HOURS` | `12` | how long a staff sign-in lasts |
@@ -393,8 +381,7 @@ both sign-in and patient links.
 
 ### Order of operations
 
-Run migrations **before** merging. The API reads and writes `token_day`, so
-migration 006 must already be applied.
+Rehearse migration 007 after 006 with all writers stopped. Follow the [release gates](docs/opd/PILOT.md) before any authorized rollout.
 
 ### Working on it locally
 
@@ -419,15 +406,7 @@ They fill in the blanks in `backend/.env`.
 `NOTIFIER=console` is the default and logs messages instead of sending them, so
 the whole app works before WhatsApp is configured.
 
-Apply `backend/sql/schema.sql` to a fresh database, or the files in
-`backend/sql/migrations/` in order to an existing one. Each ends with a
-`select` reporting what it created; paste them into the Supabase SQL editor if
-you have no `psql`.
-
-One thing that has caught us before: **a `.env` change needs a restart.** It
-is read once at start-up. (The migrations still end with
-`notify pgrst, 'reload schema'`; the Java API reads Postgres directly and does
-not need it, but it keeps Supabase's own table editor and REST API current.)
+Apply `backend/sql/schema.sql` to a fresh test database, or run migrations through 007 in order for an existing copy. Restart after editing the environment.
 
 #### Running with Docker
 
@@ -495,8 +474,7 @@ yesterday's queue simply stops being today's.
 
 **Logs:** structured JSON (Logstash format) in Render's log tab when
 `APP_ENV=production`, readable lines locally. The API logs one line per request
-(method, path, status, time) and never a request body, cookie or phone number,
-so patient details never reach log storage. Each
+(method, route template, status, time). Review proxy and provider logs separately. Each
 reminder pass logs how many were due and how many went out; every
 recovery-code attempt is logged at `warn`.
 
@@ -547,8 +525,7 @@ wrong:
 - Only `FRONTEND_URL` (plus `ALLOWED_ORIGINS`) may call the API.
 - Every response carries the headers `helmet` used to set: HSTS, `nosniff`,
   frame protection, a strict CSP and friends.
-- The board and the tracker return positions, counts and times only, never a
-  name or a phone number, because token numbers are guessable.
+- The public board omits identity and contact data. A private ticket can show a first name during an active visit today. Protect this bearer link.
 - The CSV export escapes cells beginning `=`, `+`, `-` or `@`, which Excel and
   Sheets would otherwise execute as formulas.
 - `noindex` and a `robots.txt`: the tracker shows a patient's name to whoever

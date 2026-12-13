@@ -13,12 +13,13 @@ import com.queuelite.security.RateLimited;
 import com.queuelite.security.RateLimiter.Budget;
 import com.queuelite.security.StaffOnly;
 import com.queuelite.service.ClinicService;
-import com.queuelite.service.QueueRules;
+import com.queuelite.service.WaitWindow;
+import com.queuelite.service.QueueWriter;
+import com.queuelite.service.ReminderService;
 import com.queuelite.service.QueueService;
 import com.queuelite.service.TokenService;
 import com.queuelite.service.notification.Notifier;
 import com.queuelite.util.Requests;
-import java.time.Instant;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -48,15 +49,23 @@ public class ClinicsController {
     private final ClinicService clinics;
     private final Notifier notifier;
     private final ObjectMapper json;
+    private final QueueWriter writer;
+    private final ReminderService reminders;
 
     public ClinicsController(AppConfig config, QueueService queue, TokenService tokens, ClinicService clinics,
-                             Notifier notifier, ObjectMapper json) {
+                             Notifier notifier, ObjectMapper json, QueueWriter writer, ReminderService reminders) {
+        this.writer = writer;
+        this.reminders = reminders;
         this.config = config;
         this.queue = queue;
         this.tokens = tokens;
         this.clinics = clinics;
         this.notifier = notifier;
         this.json = json;
+    }
+
+    private boolean atCapacity(QueueState state) {
+        return !state.tokens().isEmpty() && writer.full(state.tokens().getLast().tokenNumber());
     }
 
     // ---- public ----
@@ -95,6 +104,8 @@ public class ClinicsController {
 
         Map<String, Object> board = new LinkedHashMap<>();
         board.put("clinic", clinic.toPublic());
+        board.put("paused_until", clinic.paused(queue.now()) ? clinic.pausedUntil() : null);
+        board.put("registration_closed", queue.today().equals(clinic.closedOn()) || atCapacity(state));
         board.put("current_token_number", state.currentTokenNumber());
         board.put("waiting_count", state.waitingCount());
         board.put("seen_count", state.seenCount());
@@ -124,17 +135,10 @@ public class ClinicsController {
                 lookup.put("token_number", requested);
                 lookup.put("found", false);
             } else {
-                int ahead = QueueRules.countPatientsAhead(state.tokens(), found);
-                Instant readyAt = found.isWaiting()
-                        ? QueueRules.estimateReadyAt(ahead, state.minutesPerPatient(), queue.now())
-                        : null;
-
                 lookup.put("token_number", found.tokenNumber());
                 lookup.put("found", true);
                 lookup.put("status", found.status());
-                lookup.put("patients_ahead", ahead);
-                lookup.put("estimated_ready_at", readyAt);
-                lookup.put("estimate_after_closing", QueueRules.isAfterClosing(readyAt, clinic, queue.now()));
+                WaitWindow.describe(lookup, clinic, state, found, queue.now());
             }
 
             board.put("lookup", lookup);
@@ -156,15 +160,15 @@ public class ClinicsController {
 
         Token token = tokens.findForTracking(clinic, state, id);
 
-        int ahead = QueueRules.countPatientsAhead(state.tokens(), token);
-        Instant readyAt = token.isWaiting()
-                ? QueueRules.estimateReadyAt(ahead, state.minutesPerPatient(), queue.now())
-                : null;
-
         Map<String, Object> publicToken = new LinkedHashMap<>();
         publicToken.put("id", token.id());
         publicToken.put("token_number", token.tokenNumber());
-        publicToken.put("patient_name", token.patientName());
+        // A ticket URL is a bearer link. Omit surnames and old identities.
+        if (queue.today().equals(token.tokenDay()) && token.isActive())
+            publicToken.put("patient_name", token.patientName().strip().split("\\s+")[0]);
+        publicToken.put("remote", token.remote());
+        publicToken.put("checked_in_at", token.checkedInAt());
+        publicToken.put("notify_allowed", token.notifyAllowed());
         publicToken.put("status", token.status());
         publicToken.put("created_at", token.createdAt());
         publicToken.put("called_in_at", token.calledInAt());
@@ -174,11 +178,7 @@ public class ClinicsController {
         data.put("clinic", clinic.toPublic());
         data.put("current_token_number", state.currentTokenNumber());
         data.put("waiting_count", state.waitingCount());
-        data.put("patients_ahead", ahead);
-        data.put("minutes_per_patient", state.minutesPerPatient());
-        data.put("pace_measured", state.paceMeasured());
-        data.put("estimated_ready_at", readyAt);
-        data.put("estimate_after_closing", QueueRules.isAfterClosing(readyAt, clinic, queue.now()));
+        WaitWindow.describe(data, clinic, state, token, queue.now());
         return ApiResponse.ok(data);
     }
 
@@ -198,6 +198,11 @@ public class ClinicsController {
         data.put("seen_count", state.seenCount());
         data.put("no_show_count", state.noShowCount());
         data.put("total_today", state.totalToday());
+        data.put("policy_version", clinic.policyVersion());
+        data.put("daily_limit", writer.capacity());
+        data.put("at_capacity", atCapacity(state));
+        data.put("paused_until", clinic.paused(queue.now()) ? clinic.pausedUntil() : null);
+        data.put("registration_closed", queue.today().equals(clinic.closedOn()) || atCapacity(state));
         data.put("minutes_per_patient", state.minutesPerPatient());
         data.put("pace_measured", state.paceMeasured());
         // The desk repeats this figure to patients, so it is told where the
@@ -205,7 +210,8 @@ public class ClinicsController {
         data.put("pace_source", state.paceSource());
         data.put("reminder_lead_patients", config.reminderLeadPatients());
         // Configured is not the same as deliverable.
-        data.put("auto_reminders", notifier.canSendHeadsUp());
+        data.put("auto_reminders", notifier.isWhatsAppEnabled() && notifier.canSendHeadsUp());
+        data.put("messaging_enabled", notifier.isWhatsAppEnabled());
         return ApiResponse.ok(data);
     }
 
@@ -214,103 +220,128 @@ public class ClinicsController {
     @RateLimited(Budget.WRITE)
     public ResponseEntity<ApiResponse<Map<String, Object>>> createToken(
             @PathVariable String slug, @RequestBody(required = false) JsonNode body) {
-        String name = Requests.text(body, "patient_name");
-        String phone = Requests.text(body, "patient_phone");
-
-        if (name.length() < 2 || name.length() > 80) {
-            throw ApiException.badRequest("patient_name must be between 2 and 80 characters");
-        }
-        if (!TEN_DIGITS.matcher(phone).matches()) {
-            throw ApiException.badRequest("patient_phone must be exactly 10 digits");
-        }
-
         Clinic clinic = clinics.resolve(slug);
-
-        TokenService.IssuedToken issued = tokens.issue(clinic, name, phone);
+        TokenService.IssuedToken issued = tokens.issue(clinic, registration(body, false));
         Token token = issued.token();
-
-        QueueState state = queue.state(clinic, true);
-        int ahead = QueueRules.countPatientsAhead(state.tokens(), token);
-        Instant readyAt = QueueRules.estimateReadyAt(ahead, state.minutesPerPatient(), queue.now());
-
+        // A new issue invalidates the old snapshot before reminders run. Reuse
+        // their post-commit read when available. Replays need a fresh lookup.
+        QueueState state = queue.state(clinic, issued.replay());
         Map<String, Object> data = json.convertValue(token, MAP);
         data.put("tracking_url", notifier.trackingUrl(clinic.slug(), token.id()));
-        data.put("patients_ahead", ahead);
-        data.put("estimated_ready_at", readyAt);
-        // Worth knowing at the counter, while the patient is still standing
-        // there and can be told to come back tomorrow instead.
-        data.put("estimate_after_closing", QueueRules.isAfterClosing(readyAt, clinic, queue.now()));
+        WaitWindow.describe(data, clinic, state, token, queue.now());
         data.put("notified", issued.notified() && notifier.isWhatsAppEnabled());
+        data.put("replayed", issued.replay());
+        return ResponseEntity.status(issued.replay() ? HttpStatus.OK : HttpStatus.CREATED).body(ApiResponse.ok(data));
+    }
 
-        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(data));
+    private static QueueWriter.Registration registration(JsonNode body, boolean remote) {
+        String name = Requests.text(body, "patient_name");
+        String phone = Requests.text(body, "patient_phone");
+        if (name.length() < 2 || name.length() > 80 || name.chars().anyMatch(Character::isISOControl))
+            throw ApiException.badRequest("Enter a name between 2 and 80 characters.");
+        if (!TEN_DIGITS.matcher(phone).matches()) throw ApiException.badRequest("Enter a ten-digit mobile number.");
+        UUID key = remote || body.has("request_id") ? uuid(body, "request_id") : null;
+        return new QueueWriter.Registration(name, phone, key,
+                !remote && body.path("notify_allowed").isBoolean() && body.path("notify_allowed").asBoolean(),
+                !remote && body.path("separate").isBoolean() && body.path("separate").asBoolean(),
+                remote ? uuid(body, "invite") : null);
+    }
+
+    private static UUID uuid(JsonNode body, String key) {
+        return Requests.uuid(Requests.text(body, key), "Check the link or refresh the queue.");
+    }
+
+    // Holding a private ticket permits opting out only. Enabling messages
+    // requires a new, explicitly confirmed registration with staff.
+    @PostMapping("/clinics/{slug}/tokens/{tokenId}/mute")
+    @RateLimited(Budget.WRITE)
+    public ApiResponse<Boolean> mute(@PathVariable String slug, @PathVariable String tokenId) {
+        Clinic clinic = clinics.resolve(slug);
+        writer.mute(clinic, Requests.uuid(tokenId, "Token not found"));
+        queue.invalidate(clinic.id());
+        return ApiResponse.ok(true);
+    }
+
+    @PostMapping("/clinics/{slug}/invitations")
+    @StaffOnly
+    @RateLimited(Budget.WRITE)
+    public ApiResponse<QueueWriter.Invitation> invite(@PathVariable String slug) {
+        return ApiResponse.ok(writer.invite(clinics.resolve(slug)));
+    }
+
+    @PostMapping("/clinics/{slug}/join/preview")
+    @RateLimited(Budget.PREVIEW)
+    public ApiResponse<QueueWriter.JourneyPreview> preview(@PathVariable String slug, @RequestBody JsonNode body) {
+        return ApiResponse.ok(writer.preview(clinics.resolve(slug), uuid(body, "invite")));
+    }
+
+    @PostMapping("/clinics/{slug}/join")
+    @RateLimited(Budget.JOIN)
+    public ApiResponse<Map<String, Object>> join(@PathVariable String slug, @RequestBody JsonNode body) {
+        if (!body.path("consent").isBoolean() || !body.path("consent").asBoolean())
+            throw ApiException.badRequest("Consent is required for online registration.");
+        var issued = tokens.issue(clinics.resolve(slug), registration(body, true));
+        return ApiResponse.ok(Map.of("id", issued.token().id(), "token_number", issued.token().tokenNumber()));
+    }
+
+    @PostMapping("/clinics/{slug}/availability")
+    @StaffOnly
+    @RateLimited(Budget.WRITE)
+    public ApiResponse<Clinic.Public> availability(@PathVariable String slug, @RequestBody JsonNode body) {
+        Integer version = version(body, "policy_version");
+        if (version == null) throw ApiException.badRequest("Missing clinic version.");
+        writer.policy(clinics.resolve(slug), version, Requests.text(body, "action"));
+        Clinic updated = clinics.resolve(slug);
+        if (!updated.paused(queue.now())) reminders.runInBackground(updated);
+        return ApiResponse.ok(updated.toPublic());
+    }
+
+    private static Integer version(JsonNode body, String key) {
+        if (body == null || !body.has(key)) return null;
+        JsonNode value = body.get(key);
+        if (!value.isIntegralNumber() || !value.canConvertToInt() || value.asInt() < 0)
+            throw ApiException.badRequest("Invalid queue version.");
+        return value.asInt();
     }
 
     @PatchMapping("/clinics/{slug}/tokens/{tokenId}/call-in")
     @StaffOnly
     @RateLimited(Budget.WRITE)
     public ApiResponse<Token> callIn(@PathVariable String slug, @PathVariable String tokenId) {
-        UUID id = Requests.uuid(tokenId, "Token not found");
-        return ApiResponse.ok(tokens.callIn(clinics.resolve(slug), id));
+        return ApiResponse.ok(tokens.call(clinics.resolve(slug), Requests.uuid(tokenId, "Token not found"), null));
     }
 
-    /**
-     * Calls in whoever is at the front. With a hundred tokens on the screen,
-     * hunting for the right row is the slowest thing the desk does.
-     */
     @PostMapping("/clinics/{slug}/call-next")
     @StaffOnly
     @RateLimited(Budget.WRITE)
-    public ApiResponse<Token> callNext(@PathVariable String slug) {
-        return ApiResponse.ok(tokens.callNext(clinics.resolve(slug)));
+    public ApiResponse<Token> callNext(@PathVariable String slug, @RequestBody(required = false) JsonNode body) {
+        // Existing clients send an empty POST. A guarded call must specify both identities.
+        QueueWriter.Expected expected = null;
+        if (body != null) {
+            if (!body.has("expected_current")) throw ApiException.badRequest("Missing current visit.");
+            expected = new QueueWriter.Expected(uuid(body, "expected_next"),
+                    body.get("expected_current").isNull() ? null : uuid(body, "expected_current"),
+                    version(body, "revision"), version(body, "current_revision"));
+        }
+        return ApiResponse.ok(tokens.call(clinics.resolve(slug), null, expected));
     }
 
-    /**
-     * Puts a patient back in the queue, a chosen number of patients later.
-     * Works from any status: "see this person after three more patients" makes
-     * sense whether they are waiting, mid-call, or were written off earlier.
-     */
-    @PatchMapping("/clinics/{slug}/tokens/{tokenId}/push-back")
+    @PatchMapping("/clinics/{slug}/tokens/{tokenId}/{action:done|no-show|restore|push-back|check-in|cancel}")
     @StaffOnly
     @RateLimited(Budget.WRITE)
-    public ApiResponse<Token> pushBack(@PathVariable String slug, @PathVariable String tokenId,
-                                       @RequestBody(required = false) JsonNode body) {
+    public ApiResponse<Token> change(@PathVariable String slug, @PathVariable String tokenId,
+                                     @PathVariable String action, @RequestBody(required = false) JsonNode body) {
         UUID id = Requests.uuid(tokenId, "Token not found");
         Long places = Requests.wholeNumber(body == null ? null : body.get("places"));
-
-        if (places == null || places < 1 || places > 50) {
+        if ("push-back".equals(action) && (places == null || places < 1 || places > 50))
             throw ApiException.badRequest("places must be a whole number between 1 and 50");
-        }
-
-        return ApiResponse.ok(tokens.pushBack(clinics.resolve(slug), id, places.intValue()));
-    }
-
-    @PatchMapping("/clinics/{slug}/tokens/{tokenId}/done")
-    @StaffOnly
-    @RateLimited(Budget.WRITE)
-    public ApiResponse<Token> done(@PathVariable String slug, @PathVariable String tokenId) {
-        return setStatus(slug, tokenId, Token.DONE, "token completed");
-    }
-
-    @PatchMapping("/clinics/{slug}/tokens/{tokenId}/no-show")
-    @StaffOnly
-    @RateLimited(Budget.WRITE)
-    public ApiResponse<Token> noShow(@PathVariable String slug, @PathVariable String tokenId) {
-        return setStatus(slug, tokenId, Token.NO_SHOW, "token marked no-show");
-    }
-
-    /**
-     * Call In and No Show sit next to each other on a phone, so a mis-tap is
-     * easy and was previously unrecoverable.
-     */
-    @PatchMapping("/clinics/{slug}/tokens/{tokenId}/restore")
-    @StaffOnly
-    @RateLimited(Budget.WRITE)
-    public ApiResponse<Token> restore(@PathVariable String slug, @PathVariable String tokenId) {
-        return setStatus(slug, tokenId, Token.WAITING, "token returned to the queue");
-    }
-
-    private ApiResponse<Token> setStatus(String slug, String tokenId, String status, String logMessage) {
-        UUID id = Requests.uuid(tokenId, "Token not found");
-        return ApiResponse.ok(tokens.setStatus(clinics.resolve(slug), id, status, logMessage));
+        String target = switch (action) {
+            case "no-show" -> Token.NO_SHOW;
+            case "restore" -> Token.WAITING;
+            case "cancel" -> Token.CANCELLED;
+            default -> action;
+        };
+        return ApiResponse.ok(tokens.change(clinics.resolve(slug), id, version(body, "revision"), target,
+                places == null ? 0 : places.intValue()));
     }
 }

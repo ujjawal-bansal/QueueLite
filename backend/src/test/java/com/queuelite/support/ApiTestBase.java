@@ -38,7 +38,7 @@ public abstract class ApiTestBase {
         registry.add("DATABASE_USERNAME", () -> "postgres");
         registry.add("DATABASE_PASSWORD", () -> "postgres");
         registry.add("FRONTEND_URL", () -> "http://localhost:5173");
-        registry.add("ALLOWED_ORIGINS", () -> "");
+        registry.add("ALLOWED_ORIGINS", () -> "http://127.0.0.1:4178");
         registry.add("CLINIC_SLUG", () -> TestDatabase.CLINIC_SLUG);
         registry.add("SESSION_SECRET", () -> "a".repeat(48));
         registry.add("SESSION_TTL_HOURS", () -> "12");
@@ -74,7 +74,7 @@ public abstract class ApiTestBase {
 
     /** A fresh day: no tokens, nothing sent, the clock back at mid-morning. */
     protected void resetDay() {
-        TestDatabase.execute("delete from tokens");
+        TestDatabase.execute("delete from opd_invites; delete from tokens; update clinics set paused_until=null, closed_on=null, policy_version=0");
         queue.invalidate(TestDatabase.CLINIC_ID);
         notifier.reset();
         limiter.reset();
@@ -94,7 +94,7 @@ public abstract class ApiTestBase {
 
     protected Api.Response issue(Api staff, String name, String phone) {
         return staff.post(CLINIC + "/tokens",
-                "{\"patient_name\":\"" + name + "\",\"patient_phone\":\"" + phone + "\"}");
+                "{\"notify_allowed\":true,\"patient_name\":\"" + name + "\",\"patient_phone\":\"" + phone + "\"}");
     }
 
     static {

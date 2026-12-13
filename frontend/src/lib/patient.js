@@ -34,6 +34,17 @@ export const messages = {
     updated: (time) => `Updated at ${time}`,
     clinic: 'Clinic',
     waiting: 'Waiting',
+    reserved: 'Check in at reception',
+    passed: 'Your number has passed',
+    passedNote:
+      'Check in at reception to join the back of the queue. The wait shown starts if you arrive now.',
+    cancelled: 'Cancelled',
+    cancelNote: 'Please speak to reception if you still need a visit.',
+    checkIn:
+      'Show your token at reception on arrival. If a later number has already been called, you will join the back of the queue.',
+    arrived: 'You are checked in. Stay close enough to hear your number.',
+    pause: (time) => 'Calls paused until ' + time,
+    pauseNote: 'Please check again before travelling. Your token stays valid.',
     in_progress: 'Your turn',
     no_show: 'Missed turn',
     done: 'Completed',
@@ -71,6 +82,16 @@ export const messages = {
     updated: (time) => `पिछला अपडेट ${time} पर मिला।`,
     clinic: 'क्लिनिक',
     waiting: 'प्रतीक्षा में',
+    reserved: 'काउंटर पर टोकन दिखाएँ',
+    passed: 'आपका नंबर निकल चुका है',
+    passedNote: 'काउंटर पर टोकन दिखाकर कतार के अंत में जुड़ें। यह समय अभी पहुँचने का अनुमान है।',
+    cancelled: 'रद्द',
+    cancelNote: 'अगर अभी भी डॉक्टर से मिलना है तो काउंटर पर बात करें।',
+    checkIn:
+      'पहुँचने पर काउंटर पर अपना टोकन दिखाएँ। अगर आपके बाद का नंबर बुलाया जा चुका है तो आप कतार के अंत में जुड़ेंगे।',
+    arrived: 'आपकी उपस्थिति दर्ज है। पास ही रहें और अपना नंबर सुनें।',
+    pause: (time) => time + ' तक विराम है',
+    pauseNote: 'निकलने से पहले फिर जाँचें। आपका टोकन मान्य है।',
     in_progress: 'आपकी बारी है',
     no_show: 'बारी छूट गई',
     done: 'जाँच पूरी हुई',
@@ -92,12 +113,18 @@ export const messages = {
 export function patientView(data, language, clock) {
   const t = messages[language]
   const status = data.token.status
+  if (status === 'cancelled') return { title: t.cancelled, note: t.cancelNote }
   if (status === 'done') return { title: t.done, note: t.doneNote }
   if (status === 'no_show') return { title: t.no_show, note: t.noShowNote }
   if (status === 'in_progress') return { title: t.in_progress, note: t.calledNote }
   const n = data.patients_ahead
   const title = n === 0 ? t.next : Number.isInteger(n) ? t.ahead(n) : t.waiting
   if (data.estimate_after_closing) return { title, note: t.late, time: t.ask }
+  if (status === 'reserved' && data.missed_window)
+    return { title: t.passed, note: t.passedNote, time: clock || t.ask }
+  if (status === 'reserved')
+    return { title: n === 0 ? t.reserved : title, note: t.checkIn, time: clock || t.ask }
+  if (data.token.checked_in_at) return { title, note: t.arrived, time: clock || t.soon }
   if (n === 0) return { title, note: t.nextNote, time: t.soon }
   if (!clock) return { title, note: t.noTime, time: '—' }
   return { title, note: n != null && n <= 3 ? t.near : t.far, time: clock }
