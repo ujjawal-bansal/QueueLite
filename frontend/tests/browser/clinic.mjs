@@ -59,7 +59,11 @@ export async function mockClinic(page, options = {}) {
     const path = url.pathname.replace(/^\/api\/(clinics\/demo\/)?/, '')
     const method = request.method()
     state.calls.push(method + ' ' + path)
-    const ok = (data) => route.fulfill({ json: { success: true, data } })
+    const ok = (data) =>
+      route.fulfill({
+        headers: { Date: new Date(state.now || at(180)).toUTCString() },
+        json: { success: true, data },
+      })
     const fail = (status = 400) =>
       route.fulfill({ status, json: { success: false, error: 'Request unavailable' } })
     if (state.delay) await new Promise((resolve) => setTimeout(resolve, state.delay))

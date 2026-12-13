@@ -3,13 +3,13 @@ import { useParams } from 'react-router-dom'
 import { getTokenStatus, onRetry } from '../api/queue'
 import { Languages, RefreshCw } from 'lucide-react'
 import { Brand, Contact, Identity, Loading, Notice } from '../components/UI'
-import { messages, patientView } from '../lib/patient'
+import { earlierVisit, messages, patientView } from '../lib/patient'
 import '../styles/patient.css'
 import { formatClock } from '../lib/datetime'
 
-// Once a visit ends nothing about it can change, so polling on is pure waste -
-// a phone left open on this page would hammer the API all day.
-const TERMINAL_STATUSES = new Set(['done', 'no_show'])
+// A missed turn can be restored by staff. Let the patient opt into
+// rechecking it without continuing to poll closed visits all day.
+const TERMINAL_STATUSES = new Set(['done', 'no_show', 'previous'])
 
 /**
  * How often this page should ask again, by how close the patient is.
@@ -43,6 +43,7 @@ function PatientPage() {
   const [status, setStatus] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
+  const [revision, setRevision] = useState(0)
   const [retrying, setRetrying] = useState(false)
   useEffect(() => onRetry((state) => setRetrying(state.retrying)), [])
   const running = useRef(false)
@@ -59,15 +60,20 @@ function PatientPage() {
       }
 
       try {
-        const data = await getTokenStatus(slug, tokenId)
+        let responseDate
+        const data = await getTokenStatus(slug, tokenId, (date) => {
+          responseDate = date
+        })
 
         if (!mountedRef.current) {
           return
         }
 
-        statusRef.current = data?.token?.status || null
+        const previous =
+          data?.token?.status !== 'done' && earlierVisit(data?.token?.created_at, responseDate)
+        statusRef.current = previous ? 'previous' : data?.token?.status || null
         aheadRef.current = data?.patients_ahead ?? 0
-        setStatus(data)
+        setStatus(data && { ...data, previous })
         setLoadError('')
       } catch (error) {
         if (mountedRef.current) {
@@ -126,15 +132,22 @@ function PatientPage() {
       window.clearTimeout(timerRef.current)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [loadStatus])
+  }, [loadStatus, revision])
+
+  function recheck() {
+    if (!running.current) setRevision((value) => value + 1)
+  }
 
   const t = messages[language]
   const other = language === 'en' ? 'hi' : 'en'
   const { clinic, token } = status || {}
-  const waiting = token?.status === 'waiting'
-  const active = waiting || token?.status === 'in_progress'
+  const previous = status?.previous
+  const waiting = !previous && token?.status === 'waiting'
+  const active = !previous && (waiting || token?.status === 'in_progress')
   const person = token?.patient_name?.trim().split(/\s+/)[0]
-  const view = token && patientView(status, language, formatClock(status.estimated_ready_at))
+  const view = previous
+    ? { title: t.previous, note: t.previousNote }
+    : token && patientView(status, language, formatClock(status.estimated_ready_at))
   const stale = Boolean(loadError || (token && retrying))
   return (
     <main className="patient-page" lang={language}>
@@ -151,7 +164,7 @@ function PatientPage() {
       </header>
       {isLoading && !token && <Loading hint={t.wait}>{t.loading}</Loading>}
       {(stale || (!isLoading && !token)) && (
-        <Notice label={t.retry} retry={retrying ? null : () => loadStatus({ silent: !!token })}>
+        <Notice label={t.retry} retry={retrying || isLoading ? null : recheck}>
           {token ? t.stale : loadError === 404 || !loadError ? t.missing : t.offline}
         </Notice>
       )}
@@ -162,7 +175,7 @@ function PatientPage() {
               <p>{t.token}</p>
               <strong>#{token.token_number}</strong>
             </div>
-            {!stale && (
+            {!stale && !previous && (
               <span className={`status-pill status-pill-${token.status}`}>
                 {t[token.status]}
               </span>
@@ -174,6 +187,12 @@ function PatientPage() {
                 {person && <p>{t.hello(person)}</p>}
                 <h2>{view.title}</h2>
                 <p>{view.note}</p>
+                {!previous && token.status === 'no_show' && (
+                  <button className="recheck" onClick={recheck} disabled={isLoading}>
+                    <RefreshCw />
+                    {isLoading ? t.loading : t.recheck}
+                  </button>
+                )}
               </section>
               {waiting && (
                 <dl className="facts">

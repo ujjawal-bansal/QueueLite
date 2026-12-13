@@ -1,3 +1,15 @@
+import { formatToday } from './datetime.js'
+
+// Only a previous clinic day is stale. An invalid timestamp isn't proof
+// that a visit has expired. The server's Date header may be absent on CORS.
+export function earlierVisit(issued, responseDate, fallback = Date.now()) {
+  if (!issued) return false
+  const created = new Date(issued)
+  const timestamp = Date.parse(responseDate)
+  const now = new Date(Number.isFinite(timestamp) ? timestamp : fallback)
+  return created < now && formatToday(created) !== formatToday(now)
+}
+
 export const messages = {
   en: {
     language: 'हिन्दी',
@@ -12,7 +24,10 @@ export const messages = {
     estimate: 'Estimated turn',
     ask: 'Ask the desk',
     soon: 'Next',
-    nowTime: 'Now',
+    previous: 'Previous visit',
+    previousNote:
+      'This token was issued on an earlier day. Check with the clinic for today’s queue.',
+    recheck: 'Check my status',
     call: 'Call clinic',
     directions: 'Directions',
     auto: 'Updates automatically',
@@ -46,7 +61,9 @@ export const messages = {
     estimate: 'अनुमानित समय',
     ask: 'काउंटर पर पूछें',
     soon: 'अगला नंबर',
-    nowTime: 'अभी',
+    previous: 'पुराना टोकन',
+    previousNote: 'यह टोकन आज का नहीं है। आज की कतार के लिए क्लिनिक से बात करें।',
+    recheck: 'मेरी स्थिति देखें',
     call: 'फ़ोन करें',
     directions: 'रास्ता देखें',
     auto: 'जानकारी अपने आप बदलती है',
