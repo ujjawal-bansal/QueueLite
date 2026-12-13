@@ -37,7 +37,34 @@ class QueueSimulationTest {
                     Math.sqrt(squares/errors.size()), QueueRules.median(errors));
         }
     }
+    enum Policy { DESK, MIXED, TRAVEL_CHECK, HIGH_RISK_ONLY, GRACE }
     static class Results {
+        int invited, diverted, graceReturns, overtaken, firstContactMinutes;
+        final int[] byRisk = new int[4], passedByRisk = new int[4];
+        final List<Integer> walkInWaits = new ArrayList<>();
+        final List<Integer> guestWaits = new ArrayList<>();
+
+        double mean(List<Integer> waits) {
+            return waits.stream().mapToInt(Integer::intValue).average().orElseThrow();
+        }
+
+        int p90(List<Integer> waits) {
+            return waits.stream().sorted().toList().get((int) Math.ceil(.9 * waits.size()) - 1);
+        }
+
+        void compare(int size, Policy policy) {
+            if (policy == Policy.MIXED) {
+                System.out.printf(Locale.ROOT, "RISK %d attendees=%s passed=%s%n", size,
+                        Arrays.toString(byRisk), Arrays.toString(passedByRisk));
+            }
+            System.out.printf(Locale.ROOT, "JOURNEY %d %s offered=%d diverted=%d checked=%d passed=%d "
+                    + "grace=%d overtaken=%d walkMean=%.2f walkP90=%d guestMean=%.2f guestP90=%d "
+                    + "contactToCall=%.2f servedByClose=%.2f allOnSite=%.2f%n",
+                    size, policy, invited, diverted, checkedIn, late, graceReturns, overtaken,
+                    mean(walkInWaits), p90(walkInWaits), mean(guestWaits), p90(guestWaits),
+                    firstContactMinutes / (double) invited, beforeClose / (double) DAYS, waitSum / (double) served);
+        }
+
         int served, remote, checkedIn, peakSum, waitSum, queueMinutes, finish, missed, late, beforeClose;
         final Stats fixed = new Stats(), ewma = new Stats(), adjusted = new Stats();
         final Stats old = new Stats(), mean = new Stats(), updated = new Stats();
@@ -65,12 +92,18 @@ class QueueSimulationTest {
 
     private static double minute(Instant time) { return (time.toEpochMilli()-ZERO.toEpochMilli())/60000.0; }
 
-    static void run(List<Visit> day, boolean mixed, Results out) {
+    static void run(List<Visit> day, Policy policy, Results out) {
+        boolean mixed = policy != Policy.DESK;
         int n=day.size(), next=0, activeEnd=0, activeStart=0, peak=0, passed=-1, quota=0;
         int[] calls=new int[n], arrival=new int[n], rank=new int[n];
+        int[] issued = new int[n], passedAt = new int[n], risk = new int[n];
+        boolean[] guest = new boolean[n];
+        Arrays.fill(passedAt, -1);
+        int serial = 0;
         Arrays.fill(calls,-1);
         Arrays.fill(arrival,-1);
         List<Integer> pending=new ArrayList<>(), room=new ArrayList<>();
+        List<Integer> travellingToDesk = new ArrayList<>();
         List<Double> gaps=new ArrayList<>();
         List<Forecast> forecasts=new ArrayList<>();
         double smoothed = 6;
@@ -87,31 +120,67 @@ class QueueSimulationTest {
                 Visit visit=day.get(next++);
                 int id=visit.id();
                 boolean invited=mixed && id%3==2 && quota<20;
-                if (invited) {quota++; out.remote++;}
+                if (invited) quota++;
                 if (visit.absent()) {out.missed++; continue;}
+                guest[id] = invited;
+                if (invited) out.invited++;
+                if (invited && policy != Policy.GRACE) {
+                    // Model a choice, never a denial. Every guest still makes the trip.
+                    var forecast = WaitWindow.predict(now, room.size(), pace, recent, occupied,
+                            minute - activeStart, pause, pending.size());
+                    // Keep all visitors in the denominator, including paused/closing windows.
+                    if (pause > 0 || minute(forecast.latest()) > 480) risk[id] = 3;
+                    else if (minute(forecast.estimate()) <= minute + visit.journey()) risk[id] = 2;
+                    else if (minute(forecast.earliest()) <= minute + visit.journey() + 10) risk[id] = 1;
+                    out.byRisk[risk[id]]++;
+                    if ((policy == Policy.TRAVEL_CHECK && risk[id] != 0)
+                            || (policy == Policy.HIGH_RISK_ONLY && risk[id] == 2)) {
+                        out.diverted++;
+                        arrival[id] = minute + pause + visit.journey() + visit.late();
+                        travellingToDesk.add(id);
+                        continue;
+                    }
+                }
+                issued[id] = ++serial;
                 if (invited) pending.add(id);
-                else {arrival[id]=minute;rank[id]=id*1000;room.add(id);}
+                else {arrival[id]=minute;rank[id]=issued[id]*1000;room.add(id);}
+            }
+            // Issue a normal walk-in number only when a diverted guest physically arrives.
+            for (int i = 0; i < travellingToDesk.size();) {
+                int id = travellingToDesk.get(i);
+                if (arrival[id] != minute) { i++; continue; }
+                issued[id] = ++serial;
+                rank[id] = issued[id] * 1000;
+                room.add(id);
+                travellingToDesk.remove(i);
             }
             for (int i=0; i<pending.size();) {
                 int id=pending.get(i);
                 Visit v=day.get(id);
                 if (arrival[id]<0) {
-                    int ahead = id < passed ? room.size() : (int) room.stream().filter(k->rank[k]<id*1000).count();
+                    int ahead = issued[id] < passed ? room.size() : (int) room.stream().filter(k->rank[k]<issued[id]*1000).count();
                     int earlierRemote = (int) pending.stream().filter(k->k<id).count();
                     var window=WaitWindow.predict(now,ahead,pace,recent,occupied,minute-activeStart,pause,earlierRemote);
                     // Approximate two-minute tracker refresh. Outside closing, model a
                     // patient who calls reception and comes straight in.
-                    if ((minute-v.registered())%2==0 && (id<passed || minute(window.latest())>480 ||
+                    if ((minute-v.registered())%2==0 && (issued[id]<passed || minute(window.latest())>480 ||
                             (pause==0 && minute(window.earliest())<=minute+v.journey()+10))) {
                         arrival[id]=minute+v.journey()+v.late();
                     }
                 }
                 if (arrival[id]!=minute) {i++;continue;}
                 out.checkedIn++;
-                if (id<passed) {
+                rank[id] = issued[id] * 1000;
+                if (issued[id] < passed) {
                     out.late++;
-                    rank[id]=room.stream().mapToInt(k->rank[k]).max().orElse(-1)+1;
-                } else rank[id]=id*1000;
+                    out.passedByRisk[risk[id]]++;
+                    if (policy == Policy.GRACE && minute - passedAt[id] <= 5) {
+                        out.graceReturns++;
+                        out.overtaken += (int) room.stream().filter(k -> rank[k] > rank[id]).count();
+                    } else {
+                        rank[id] = Math.max(serial * 1000, room.stream().mapToInt(k->rank[k]).max().orElse(0)) + 1;
+                    }
+                }
                 room.add(id);
                 room.sort(Comparator.comparingInt(k->rank[k]));
                 pending.remove(i);
@@ -124,8 +193,16 @@ class QueueSimulationTest {
                     smoothed = .25 * (minute-lastCall) + .75 * smoothed;
                 }
                 lastCall=minute;
-                passed=Math.max(passed,id);
-                out.waitSum+=minute-arrival[id];
+                passed = Math.max(passed, issued[id]);
+                for (int waiting : pending) {
+                    if (issued[waiting] < passed && passedAt[waiting] < 0) passedAt[waiting] = minute;
+                }
+                int waited = minute - arrival[id];
+                if (guest[id]) {
+                    out.guestWaits.add(waited);
+                    out.firstContactMinutes += minute - day.get(id).registered();
+                } else out.walkInWaits.add(waited);
+                out.waitSum += waited;
                 activeStart=minute;
                 activeEnd=minute+day.get(id).service();
                 out.served++;
@@ -134,7 +211,7 @@ class QueueSimulationTest {
             }
             peak=Math.max(peak,room.size());
             out.queueMinutes+=room.size();
-            if (next==n && pending.isEmpty() && room.isEmpty() && !occupied) break;
+            if (next==n && pending.isEmpty() && travellingToDesk.isEmpty() && room.isEmpty() && !occupied) break;
             // Compare at identical points in the walk-in run, within ten places.
             if (!mixed && minute%10==0) {
                 var history=gaps.subList(Math.max(0,gaps.size()-12),gaps.size());
@@ -150,6 +227,7 @@ class QueueSimulationTest {
             }
         }
         assertThat(minute).isLessThan(5000);
+        out.remote += quota;
         out.finish+=minute;
         out.peakSum+=peak;
         for(Forecast f:forecasts){
@@ -167,12 +245,29 @@ class QueueSimulationTest {
     @Test void replayIdenticalDemandWithAndWithoutInvitations() {
         for (int size:new int[]{40,100,200}) {
             Results base=new Results(), mixed=new Results();
+            Results travel = new Results(), grace = new Results(), highRisk = new Results();
             for(int day=0;day<DAYS;day++) {
                 var schedule=visits(size,day);
-                run(schedule,false,base);
-                run(schedule,true,mixed);
+                run(schedule, Policy.DESK, base);
+                run(schedule, Policy.MIXED, mixed);
+                run(schedule, Policy.TRAVEL_CHECK, travel);
+                run(schedule, Policy.HIGH_RISK_ONLY, highRisk);
+                run(schedule, Policy.GRACE, grace);
             }
-            assertThat(base.served).isEqualTo(mixed.served);
+            assertThat(base.served).isEqualTo(mixed.served).isEqualTo(travel.served).isEqualTo(grace.served);
+            assertThat(travel.invited).isEqualTo(mixed.invited).isEqualTo(grace.invited);
+            assertThat(travel.checkedIn + travel.diverted).isEqualTo(travel.invited);
+            assertThat(travel.walkInWaits).hasSameSizeAs(mixed.walkInWaits);
+            assertThat(travel.guestWaits).hasSameSizeAs(mixed.guestWaits);
+            assertThat(Arrays.stream(mixed.byRisk).sum()).isEqualTo(mixed.invited);
+            assertThat(Arrays.stream(mixed.passedByRisk).sum()).isEqualTo(mixed.late);
+            mixed.compare(size, Policy.MIXED);
+            assertThat(highRisk.served).isEqualTo(mixed.served);
+            assertThat(highRisk.invited).isEqualTo(mixed.invited);
+            assertThat(highRisk.checkedIn + highRisk.diverted).isEqualTo(highRisk.invited);
+            travel.compare(size, Policy.TRAVEL_CHECK);
+            highRisk.compare(size, Policy.HIGH_RISK_ONLY);
+            grace.compare(size, Policy.GRACE);
             assertThat(base.served+base.missed).isEqualTo(size*DAYS);
             assertThat(mixed.remote).isLessThanOrEqualTo(20*DAYS);
             System.out.printf(Locale.ROOT,"SYNTHETIC %d desk %s%nSYNTHETIC %d mixed %s%n",size,base.summary(),size,mixed.summary());
