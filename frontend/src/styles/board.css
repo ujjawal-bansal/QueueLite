@@ -36,6 +36,20 @@
   justify-content: center;
   font-size: clamp(1rem, 1.5vw, 2.4rem);
 }
+.board-language {
+  color: var(--teal);
+}
+.board-controls button,
+.board-controls .badge {
+  flex: none;
+}
+.board-page:lang(hi) h2 {
+  line-height: 1.45;
+  letter-spacing: normal;
+}
+.lookup .form-error {
+  margin-top: 8px;
+}
 .board-stage {
   flex: 1;
   display: grid;
@@ -173,12 +187,16 @@
   .board-controls {
     gap: 8px;
   }
-  .board-controls button span {
+  .board-controls .board-mode span,
+  .board-language svg {
     display: none;
   }
-  .board-controls button {
+  .board-controls .board-mode {
     padding: 6px;
     width: 44px;
+  }
+  .board-language {
+    padding-inline: 9px;
   }
   .board-controls .badge {
     font-size: 0.8rem;
@@ -288,5 +306,18 @@
   }
   .tv .board-now p {
     font-size: 0.85rem;
+  }
+}
+
+@media (max-width: 520px) {
+  .board-controls {
+    display: grid;
+    grid-template-columns: auto auto;
+    align-content: center;
+    gap: 5px;
+  }
+  .board-controls .badge {
+    grid-column: 1/-1;
+    justify-self: end;
   }
 }

@@ -18,6 +18,8 @@ for (const language of ['hi', 'en']) {
       assert.equal(result.time, undefined)
     }
     assert.equal(view('waiting', 0).title, t.next)
+    assert.equal(view('waiting', 0, true).note, t.late)
+    assert.equal(view('waiting', 0, true).time, t.ask)
     assert.equal(view('waiting', 1, true).time, t.ask)
     assert.equal(view('waiting', 3).note, t.near)
     assert.equal(view('waiting', 4).note, t.far)
@@ -42,6 +44,7 @@ test('IST midnight separates old links even when both times are on the same UTC 
   const issued = '2026-12-12T18:29:59Z'
   const next = 'Sat, 12 Dec 2026 18:30:00 GMT'
   assert.equal(earlierVisit(issued, next), true)
+  assert.equal(earlierVisit(issued, Date.parse(next)), true)
   assert.equal(earlierVisit(issued, issued), false)
   assert.equal(earlierVisit(issued, null, Date.parse(next)), true)
   assert.equal(earlierVisit('invalid', next), false)

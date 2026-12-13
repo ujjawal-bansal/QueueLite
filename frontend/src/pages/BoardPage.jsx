@@ -1,46 +1,34 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { Maximize, Minimize, Clock3, ArrowRight } from 'lucide-react'
-import { getBoard, onRetry } from '../api/queue'
+import { Maximize, Minimize, Clock3, ArrowRight, Languages } from 'lucide-react'
+import { getBoard } from '../api/queue'
 import { Contact, Identity, Notice } from '../components/UI'
 import { formatClock } from '../lib/datetime'
+import { boardMessages } from '../lib/board'
+import { tokenNumber, validBoard } from '../lib/publicQueue'
+import usePublicQueue from '../hooks/usePublicQueue'
 import '../styles/board.css'
 
-const POLL_INTERVAL_MS = 10000
-const labels = {
-  waiting: 'Waiting',
-  in_progress: 'Your turn. Please go in.',
-  no_show: 'Missed turn. Please speak to the desk.',
-  done: 'Visit complete',
-}
+const nextDelay = () => 10000
 
-function LookupResult({ lookup }) {
-  if (!lookup) return <p role="status">Checking your number…</p>
-  if (!lookup.found)
-    return (
-      <p role="status">No token #{lookup.token_number} today. Please check with the desk.</p>
-    )
+function LookupResult({ lookup, t }) {
+  if (!lookup) return <p role="status">{t.checking}</p>
+  if (!lookup.found) return <p role="status">{t.unknown(lookup.token_number)}</p>
   const ahead = lookup.patients_ahead
   const time = formatClock(lookup.estimated_ready_at)
   return (
     <div role="status">
       <strong>
-        #{lookup.token_number} · {labels[lookup.status]}
+        #{lookup.token_number} · {t[lookup.status]}
       </strong>
       {lookup.status === 'waiting' && (
         <p>
-          {ahead === 0 ? (
-            'You’re next. Stay nearby.'
-          ) : (
-            <>
-              {ahead} {ahead === 1 ? 'patient' : 'patients'} ahead
-              {lookup.estimate_after_closing
-                ? ' · May be after closing. Check with the desk.'
-                : time
-                  ? ` · Around ${time}`
-                  : ''}
-            </>
-          )}
+          {ahead === 0 ? (lookup.estimate_after_closing ? '' : t.next) : t.ahead(ahead)}
+          {lookup.estimate_after_closing
+            ? (ahead ? ' · ' : '') + t.late
+            : ahead && time
+              ? ' · ' + t.around(time)
+              : null}
         </p>
       )}
     </div>
@@ -49,63 +37,86 @@ function LookupResult({ lookup }) {
 
 export default function BoardPage() {
   const { slug } = useParams()
-  const [board, setBoard] = useState(null)
-  const [error, setError] = useState(false)
-  const [retrying, setRetrying] = useState(false)
   const [input, setInput] = useState('')
   const [lookup, setLookup] = useState('')
+  const [invalid, setInvalid] = useState(false)
   const [full, setFull] = useState(false)
-  const [updated, setUpdated] = useState('')
+  const [language, setLanguage] = useState('en')
+  const inputRef = useRef(null)
+  const t = boardMessages[language]
+  const other = language === 'en' ? 'hi' : 'en'
+  const read = useCallback(
+    async (options) => {
+      const data = await getBoard(slug, lookup, options)
+      if (!validBoard(data, lookup, slug)) throw new Error('Invalid board')
+      return data
+    },
+    [slug, lookup],
+  )
+  const {
+    data: board,
+    error,
+    updated,
+    retrying,
+    retry,
+    loading,
+    current: matches,
+  } = usePublicQueue(read, nextDelay, { keepSchedule: !lookup })
 
-  useEffect(() => onRetry((state) => setRetrying(state.retrying)), [])
   useEffect(() => {
     const sync = () => setFull(Boolean(document.fullscreenElement))
     document.addEventListener('fullscreenchange', sync)
     return () => document.removeEventListener('fullscreenchange', sync)
   }, [])
 
-  // Each lookup owns one timer. Ignore any late reply for the previous number.
-  useEffect(() => {
-    let cancelled = false
-    let timer
-    async function tick() {
-      if (document.visibilityState === 'visible') {
-        try {
-          const data = await getBoard(slug, lookup)
-          if (cancelled) return
-          setBoard(data)
-          setUpdated(formatClock(Date.now()))
-          setError(false)
-        } catch {
-          if (!cancelled) setError(true)
-        }
-      }
-      if (!cancelled) timer = window.setTimeout(tick, POLL_INTERVAL_MS)
+  function edit(value) {
+    setInput(value)
+    setInvalid(false)
+    setLookup('')
+  }
+
+  function submit(e) {
+    e.preventDefault()
+    const number = tokenNumber(input)
+    if (!number) {
+      setInvalid(true)
+      inputRef.current?.focus()
+      return
     }
-    timer = window.setTimeout(tick, 0)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [slug, lookup])
+    if (number === lookup) retry()
+    else setLookup(number)
+  }
 
   async function toggle() {
     if (full) {
       if (document.fullscreenElement) await document.exitFullscreen().catch(() => {})
       setFull(false)
     } else {
-      // TV mode also works in browsers that don't implement fullscreen.
+      // Clear the individual inquiry before handing a screen back to the room.
+      edit('')
       setFull(true)
       if (document.fullscreenEnabled)
         await document.documentElement.requestFullscreen().catch(() => {})
     }
   }
+
   const current = board?.current_token_number
   const recent = board?.recently_called?.filter((n) => n !== current) || []
   const stale = error || retrying
-  const result = board?.lookup?.token_number === Number(lookup) ? board.lookup : null
+  const result = matches ? board?.lookup : null
+  const modeLabel = full ? t.exit : t.enter
+  const status =
+    error === 404
+      ? t.unavailable
+      : error === 'offline'
+        ? t.offline
+        : stale
+          ? t.retrying
+          : board
+            ? t.live
+            : t.connecting
   return (
-    <main className={full ? 'board-page tv' : 'board-page'}>
+    <main className={full ? 'board-page tv' : 'board-page'} lang={language}>
       <header className="board-header">
         <Identity
           name={board?.clinic?.name || 'QueueLite'}
@@ -113,60 +124,65 @@ export default function BoardPage() {
         />
         <div className="board-controls">
           <span className={stale ? 'badge warning' : 'badge'} role="status">
-            {stale ? 'Reconnecting' : board ? 'Live board' : 'Connecting'}
+            {status}
           </span>
+          <button className="board-language" lang={other} onClick={() => setLanguage(other)}>
+            <Languages />
+            {t.language}
+          </button>
           <button
+            className="board-mode"
             onClick={toggle}
-            aria-label={full ? 'Exit TV mode' : 'Enter TV mode'}
-            title={full ? 'Exit TV mode' : 'Enter TV mode'}
+            aria-label={modeLabel}
+            title={modeLabel}
           >
             {full ? <Minimize /> : <Maximize />}
-            <span>{full ? 'Exit' : 'TV mode'}</span>
+            <span>{full ? t.close : t.tv}</span>
           </button>
         </div>
       </header>
       {stale && (
-        <Notice>
-          Updates paused. {updated && `Last update at ${updated}. `}Please check with the desk.
+        <Notice label={t.retry} retry={loading || error === 'offline' ? null : retry}>
+          {error === 404 ? t.missing : t.stale(formatClock(updated))}
         </Notice>
       )}
       <div className="board-stage">
         <section className="board-now" aria-live="polite">
-          <h2>{stale ? 'Last shown' : 'Now serving'}</h2>
+          <h2>{stale ? t.last : t.now}</h2>
           <strong className="board-figure" data-digits={String(current || '').length}>
             {current ? `#${current}` : '—'}
           </strong>
           <p>
-            {!board
-              ? 'Connecting to the clinic. This can take a minute.'
-              : stale
-                ? 'Waiting for an update'
+            {stale
+              ? t.wait
+              : !board
+                ? t.loading
                 : current
-                  ? 'Please go in when your number is called'
+                  ? t.called
                   : board.waiting_count
-                    ? 'Waiting for the next call'
-                    : 'No active consultation'}
+                    ? t.between
+                    : t.empty}
           </p>
         </section>
         <section className="board-info">
           <h2>
             <Clock3 />
-            Recently called
+            {t.recent}
           </h2>
           <div className="recent">
             {recent.length ? (
               recent.map((n) => <strong key={n}>#{n}</strong>)
             ) : (
-              <span>{board ? 'No earlier calls today' : '—'}</span>
+              <span>{board ? t.none : '—'}</span>
             )}
           </div>
           <dl>
             <div>
-              <dt>Waiting</dt>
+              <dt>{t.waiting}</dt>
               <dd>{board?.waiting_count ?? '—'}</dd>
             </div>
             <div>
-              <dt>Seen today</dt>
+              <dt>{t.seen}</dt>
               <dd>{board?.seen_count ?? '—'}</dd>
             </div>
           </dl>
@@ -175,41 +191,47 @@ export default function BoardPage() {
       {!full && (
         <footer className="board-footer">
           <section className="lookup">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                setLookup(String(Number(input)))
-              }}
-            >
-              <label htmlFor="number">Check your token</label>
+            <form onSubmit={submit} noValidate autoComplete="off">
+              <label htmlFor="number">{t.label}</label>
               <input
                 id="number"
+                ref={inputRef}
                 type="text"
                 inputMode="numeric"
-                placeholder="Token number"
+                placeholder={t.number}
                 value={input}
-                onChange={(e) => setInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                aria-invalid={invalid}
+                aria-describedby={invalid ? 'number-error' : undefined}
+                onChange={(e) => edit(e.target.value)}
               />
-              <button className="primary-button" disabled={!Number(input)}>
-                Check <ArrowRight />
+              <button
+                className="primary-button"
+                disabled={!input.trim() || (loading && lookup === tokenNumber(input))}
+              >
+                {t.check} <ArrowRight />
               </button>
             </form>
+            {invalid && (
+              <p className="form-error" role="alert" id="number-error">
+                {t.invalid}
+              </p>
+            )}
             {lookup && (
               <div className="result">
-                {!stale && <LookupResult lookup={result} />}
+                {!stale && <LookupResult lookup={result} t={t} />}
                 <button
                   className="link-button"
                   onClick={() => {
-                    setInput('')
-                    setLookup('')
+                    edit('')
+                    inputRef.current?.focus()
                   }}
                 >
-                  Clear
+                  {t.clear}
                 </button>
               </div>
             )}
           </section>
-          <Contact clinic={board?.clinic} />
+          <Contact clinic={board?.clinic} call={t.call} directions={t.directions} />
         </footer>
       )}
     </main>
