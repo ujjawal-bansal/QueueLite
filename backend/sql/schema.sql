@@ -223,11 +223,14 @@ alter table public.tokens add column if not exists registration_key uuid;
 alter table public.tokens add column if not exists revision integer not null default 0;
 alter table public.tokens add column if not exists remote boolean not null default false;
 alter table public.tokens add column if not exists checked_in_at timestamptz;
+-- Historical check-ins have unknown outcomes. Do not infer them from today's rank.
+alter table public.tokens add column if not exists passed_at_check_in boolean;
 -- No evidence of consent on pre-migration rows.
 alter table public.tokens add column if not exists notify_allowed boolean not null default false;
 alter table public.tokens drop constraint if exists tokens_status_check;
 alter table public.tokens add constraint tokens_status_check
   check (status in ('reserved','waiting','in_progress','done','no_show','cancelled')
+    and (passed_at_check_in is null or (remote and checked_in_at is not null))
     and (status <> 'reserved' or (remote and checked_in_at is null))
     and (not remote or status in ('reserved','cancelled') or checked_in_at is not null));
 create unique index if not exists tokens_one_consultation

@@ -18,6 +18,6 @@ drop index public.tokens_registration_once;
 alter table public.tokens drop constraint tokens_status_check,
  add constraint tokens_status_check check(status in ('waiting','in_progress','done','no_show')),
  drop column registration_key, drop column revision, drop column remote,
- drop column checked_in_at, drop column notify_allowed;
+ drop column passed_at_check_in, drop column checked_in_at, drop column notify_allowed;
 alter table public.clinics drop column paused_until, drop column closed_on, drop column policy_version;
 commit;

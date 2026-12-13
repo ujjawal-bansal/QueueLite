@@ -90,6 +90,46 @@ class AutomationTest extends ApiTestBase {
                 .hasMessageContaining("tokens_one_consultation");
     }
 
+    private static final String PREVIEW = JOIN + "/preview";
+
+    @Test void previewIsPrivateAndReservesNothingAndDoesNotPreventRecovery() {
+        String code = staff.post(INVITE, null).data().get("code").asText();
+        String request = "{\"invite\":\"" + code + "\"}";
+        var result = api.post(PREVIEW, request);
+        assertThat(result.status()).isEqualTo(200);
+        assertThat(result.text()).doesNotContain(code, "patient_", "token_number", "tracking_url", "request_id");
+        assertThat(result.data().path("as_of").asText()).isEqualTo(clock.instant().toString());
+        assertThat(result.data().path("earliest_ready_at").asText()).isEqualTo(clock.instant().toString());
+        assertThat(result.data().path("expires_at").asText()).isEqualTo(clock.instant().plusSeconds(900).toString());
+        assertThat(api.post(PREVIEW, request.replace(code, UUID.randomUUID().toString())).status()).isEqualTo(409);
+        assertThat(staff.get(CLINIC + "/queue/today").data().get("total_today").asInt()).isZero();
+        for (int i = 0; i < 6; i++) staff.post(REG, body("Local " + i));
+        var revised = api.post(PREVIEW, request).data();
+        assertThat(Instant.parse(revised.path("earliest_ready_at").asText())).isAfter(clock.instant());
+        String payload = body("Remote").replace("}", ",\"consent\":true," + request.substring(1));
+        var joined = api.post(JOIN, payload).data();
+        assertThat(joined.path("token_number").asInt()).isEqualTo(7);
+        assertThat(api.post(PREVIEW, request).status()).isEqualTo(409);
+        assertThat(api.post(JOIN, payload).data()).isEqualTo(joined);
+        var tracker = api.get(REG + "/" + id(joined)).data();
+        assertThat(tracker.get("earliest_ready_at")).isEqualTo(revised.get("earliest_ready_at"));
+        assertThat(tracker.get("estimated_ready_at")).isEqualTo(revised.get("estimated_ready_at"));
+        assertThat(tracker.get("latest_ready_at")).isEqualTo(revised.get("latest_ready_at"));
+    }
+
+    @Test void previewReflectsPauseClosingAndInvalidation() {
+        String code = staff.post(INVITE, null).data().get("code").asText();
+        String request = "{\"invite\":\"" + code + "\"}";
+        String url = CLINIC + "/availability";
+        staff.post(url, "{\"action\":\"pause\",\"policy_version\":0}");
+        assertThat(api.post(PREVIEW, request).data().get("paused_until").isTextual()).isTrue();
+        staff.post(url, "{\"action\":\"close\",\"policy_version\":1}");
+        assertThat(api.post(PREVIEW, request).status()).isEqualTo(409);
+        staff.post(url, "{\"action\":\"open\",\"policy_version\":2}");
+        clock.advance(Duration.ofMinutes(15));
+        assertThat(api.post(PREVIEW, request).status()).isEqualTo(409);
+    }
+
     @Test void remoteRequiresConsentAndOneInvitationAndNeverAnnouncesAnAbsentPatient() {
         assertThat(api.post(INVITE, null).status()).isEqualTo(401);
         String payload = invitation();
@@ -105,7 +145,8 @@ class AutomationTest extends ApiTestBase {
         assertThat(api.patch(resource+"/check-in", null).status()).isEqualTo(401);
         assertThat(staff.post(NEXT,null).status()).isEqualTo(409);
         assertThat(staff.patch(resource+"/call-in",null).status()).isEqualTo(409);
-        assertThat(staff.patch(resource+"/check-in","{\"revision\":0}").status()).isEqualTo(200);
+        assertThat(staff.patch(resource+"/check-in","{\"revision\":0}").data().get("passed_at_check_in"))
+                .isEqualTo(com.fasterxml.jackson.databind.node.BooleanNode.FALSE);
         assertThat(staff.patch(resource+"/check-in",null).status()).isEqualTo(409);
         assertThat(staff.post(NEXT,null).status()).isEqualTo(200);
         assertThat(notifier.sent).isEmpty();
@@ -119,7 +160,8 @@ class AutomationTest extends ApiTestBase {
         var delayed = api.get(path).data();
         assertThat(delayed.get("missed_window").asBoolean()).isTrue();
         assertThat(delayed.get("patients_ahead").asInt()).isOne();
-        assertThat(staff.patch(path+"/check-in",null).status()).isEqualTo(200);
+        assertThat(staff.patch(path+"/check-in",null).data().get("passed_at_check_in").booleanValue()).isTrue();
+        assertThat(api.get(path).text()).doesNotContain("passed_at_check_in");
         assertThat(id(staff.post(NEXT,null).data())).isEqualTo(id(waiting));
         assertThat(api.get(path).data().at("/token/checked_in_at").isTextual()).isTrue();
     }

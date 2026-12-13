@@ -111,6 +111,32 @@ public class QueueWriter {
         return new Invitation(code, expiry);
     }
 
+    public record JourneyPreview(Clinic.Public clinic, Instant expiresAt, Instant asOf,
+                                 Instant earliestReadyAt, Instant estimatedReadyAt, Instant latestReadyAt,
+                                 Instant pausedUntil, boolean estimateAfterClosing) {}
+
+    // The code stays out of API paths and query strings. This read grants no rank and consumes no capacity.
+    // The eventual join still validates the invitation and limits under the clinic lock.
+    @Transactional(readOnly = true)
+    public JourneyPreview preview(Clinic clinic, UUID code) {
+        Instant now = queue.now();
+        Instant expiry = db.sql("""
+                select expires_at from opd_invites
+                where clinic_id=:clinic and digest=:digest and token_id is null and expires_at>:now
+                """).param("clinic", clinic.id()).param("digest", digest(code))
+                .param("now", now.atOffset(ZoneOffset.UTC))
+                .query((row, i) -> row.getTimestamp("expires_at").toInstant())
+                .optional().orElseThrow(() -> conflict("This link is unavailable. Contact reception."));
+        remoteOpen(clinic, now);
+        if (dailyLimit > 0 && full(tokens.lastNumber(clinic.id(), IstTime.today(now))))
+            throw conflict("Daily capacity reached. Contact reception.");
+        WaitWindow window = WaitWindow.forNewArrival(clinic, queue.state(clinic, false), now);
+        Instant closing = IstTime.instantToday(clinic.closesAt(), now);
+        return new JourneyPreview(clinic.toPublic(), expiry, now, window.earliest(), window.estimate(), window.latest(),
+                clinic.paused(now) ? clinic.pausedUntil() : null,
+                closing == null || window.latest().isAfter(closing));
+    }
+
     private static String identity(String name) {
         return name.strip().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
     }
@@ -232,7 +258,7 @@ public class QueueWriter {
                         .max(BigDecimal::compareTo).orElse(BigDecimal.ZERO);
                 position = QueueRules.tailPosition(today, tail);
             }
-            return tokens.checkIn(clinic.id(), id, position, now);
+            return tokens.checkIn(clinic.id(), id, position, passed, now);
         }
         if ("push-back".equals(action)) {
             if (!visit.isActive() && !Token.NO_SHOW.equals(previous)) throw changed();
