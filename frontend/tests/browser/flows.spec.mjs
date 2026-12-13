@@ -292,16 +292,28 @@ test('the board ignores a slow earlier lookup and hides all names', async ({ pag
   const state = await mockClinic(page)
   await page.goto('/board/demo')
   await expect(page.locator('.board-figure')).toHaveText('#42')
-  state.delay = 380
+  const slowUrl = '**/api/clinics/demo/board?token=44'
+  let release
+  const gate = new Promise((resolve) => {
+    release = resolve
+  })
+  await page.route(slowUrl, async (route) => {
+    await gate
+    await route.fallback()
+  })
   await page.getByLabel('Check your token').fill('44')
-  const slowResponse = page.waitForResponse((response) => response.url().endsWith('?token=44'))
+  const slowRequest = page.waitForRequest(slowUrl)
   await button(page, 'Check').click()
-  await expect.poll(() => state.calls.length).toBe(2)
-  state.delay = 0
-  await page.getByLabel('Check your token').fill('45')
-  await button(page, 'Check').click()
-  await expect(page.locator('.result')).toContainText('#45')
-  await slowResponse
+  const first = await slowRequest
+  try {
+    await page.getByLabel('Check your token').fill('45')
+    await button(page, 'Check').click()
+    await expect(page.locator('.result')).toContainText('#45')
+    await expect.poll(() => first.failure()?.errorText).toContain('ABORTED')
+  } finally {
+    release()
+  }
+  expect(await first.response()).toBeNull()
   await expect(page.locator('.result')).toContainText('#45')
   const content = await page.getByRole('main').innerText()
   for (const t of state.tokens) {

@@ -21,7 +21,19 @@ export class ApiError extends Error {
 // realistic restart instead of making staff re-tap and wonder what broke.
 const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 12000, 15000, 15000]
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+// Cancel the backoff too. A previous lookup must not wake up later and
+// start polling for the wrong number after a tab or connection change.
+function wait(ms, signal) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(finish, ms)
+    function finish() {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', finish)
+      resolve()
+    }
+    signal?.addEventListener('abort', finish, { once: true })
+  })
+}
 
 // Lets the UI say "reconnecting" instead of appearing frozen while a sleeping
 // server wakes up.
@@ -42,7 +54,13 @@ async function request(path, options = {}) {
   }
 
   const method = (options.method || 'GET').toUpperCase()
-  const { allowRetry = true, onDate, ...fetchOptions } = options
+  const {
+    allowRetry = true,
+    onDate,
+    onAttempt,
+    notifyRetry = announceRetry,
+    ...fetchOptions
+  } = options
   const canRetry = allowRetry && method === 'GET'
   const attempts = canRetry ? RETRY_DELAYS_MS.length + 1 : 1
 
@@ -50,6 +68,8 @@ async function request(path, options = {}) {
   let lastError
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (options.signal?.aborted) throw new ApiError('Request cancelled', 0)
+    onAttempt?.()
     try {
       response = await fetch(`${API_BASE_URL}${path}`, {
         // The staff session is an httpOnly cookie, so it has to ride along.
@@ -62,6 +82,7 @@ async function request(path, options = {}) {
       })
       lastError = null
     } catch {
+      if (options.signal?.aborted) throw new ApiError('Request cancelled', 0)
       lastError = new ApiError('Cannot reach the server. Check your connection.', 0)
     }
 
@@ -73,15 +94,15 @@ async function request(path, options = {}) {
     }
 
     if (attempt < attempts - 1) {
-      announceRetry({ retrying: true, attempt: attempt + 1, total: attempts - 1 })
-      await wait(RETRY_DELAYS_MS[attempt])
+      notifyRetry({ retrying: true, attempt: attempt + 1, total: attempts - 1 })
+      await wait(RETRY_DELAYS_MS[attempt], options.signal)
       continue
     }
 
     // Fall through on the last failure so the UI leaves retry mode.
   }
 
-  if (canRetry) announceRetry({ retrying: false, attempt: 0, total: 0 })
+  if (canRetry) notifyRetry({ retrying: false, attempt: 0, total: 0 })
 
   if (lastError) {
     throw lastError
@@ -214,10 +235,10 @@ export function markNoShow(slug, tokenId) {
 
 // Public waiting-room board. `tokenNumber` optionally asks "where is number 47",
 // which is what a patient given only a number over the phone can look up.
-export function getBoard(slug, tokenNumber) {
+export function getBoard(slug, tokenNumber, options) {
   const query = tokenNumber ? `?token=${encodeURIComponent(tokenNumber)}` : ''
 
-  return request(`/api/clinics/${slug}/board${query}`)
+  return request(`/api/clinics/${slug}/board${query}`, options)
 }
 
 export async function getFollowUps(slug, { verify = false } = {}) {
@@ -245,6 +266,6 @@ export function cancelFollowUp(slug, followUpId) {
   })
 }
 
-export function getTokenStatus(slug, tokenId, onDate) {
-  return request(`/api/clinics/${slug}/tokens/${tokenId}`, { onDate })
+export function getTokenStatus(slug, tokenId, options) {
+  return request(`/api/clinics/${slug}/tokens/${tokenId}`, options)
 }

@@ -5,7 +5,7 @@ import { formatToday } from './datetime.js'
 export function earlierVisit(issued, responseDate, fallback = Date.now()) {
   if (!issued) return false
   const created = new Date(issued)
-  const timestamp = Date.parse(responseDate)
+  const timestamp = typeof responseDate === 'number' ? responseDate : Date.parse(responseDate)
   const now = new Date(Number.isFinite(timestamp) ? timestamp : fallback)
   return created < now && formatToday(created) !== formatToday(now)
 }
@@ -31,6 +31,7 @@ export const messages = {
     call: 'Call clinic',
     directions: 'Directions',
     auto: 'Updates automatically',
+    updated: (time) => `Updated at ${time}`,
     clinic: 'Clinic',
     waiting: 'Waiting',
     in_progress: 'Your turn',
@@ -67,6 +68,7 @@ export const messages = {
     call: 'फ़ोन करें',
     directions: 'रास्ता देखें',
     auto: 'जानकारी अपने आप बदलती है',
+    updated: (time) => `पिछला अपडेट ${time} पर मिला।`,
     clinic: 'क्लिनिक',
     waiting: 'प्रतीक्षा में',
     in_progress: 'आपकी बारी है',
@@ -94,9 +96,9 @@ export function patientView(data, language, clock) {
   if (status === 'no_show') return { title: t.no_show, note: t.noShowNote }
   if (status === 'in_progress') return { title: t.in_progress, note: t.calledNote }
   const n = data.patients_ahead
-  if (n === 0) return { title: t.next, note: t.nextNote, time: t.soon }
-  const title = Number.isInteger(n) ? t.ahead(n) : t.waiting
+  const title = n === 0 ? t.next : Number.isInteger(n) ? t.ahead(n) : t.waiting
   if (data.estimate_after_closing) return { title, note: t.late, time: t.ask }
+  if (n === 0) return { title, note: t.nextNote, time: t.soon }
   if (!clock) return { title, note: t.noTime, time: '—' }
   return { title, note: n != null && n <= 3 ? t.near : t.far, time: clock }
 }
