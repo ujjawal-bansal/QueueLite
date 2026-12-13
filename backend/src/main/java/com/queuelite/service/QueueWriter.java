@@ -248,6 +248,6 @@ public class QueueWriter {
             default -> false;
         };
         if (!allowed) throw changed();
-        return tokens.setStatus(clinic.id(), id, action, now).orElseThrow(QueueWriter::changed);
+        return tokens.setStatus(clinic.id(), id, action, now, visit.revision()).orElseThrow(QueueWriter::changed);
     }
 }

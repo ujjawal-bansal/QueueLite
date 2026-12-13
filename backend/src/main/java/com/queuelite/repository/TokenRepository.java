@@ -173,7 +173,7 @@ public class TokenRepository {
                 .optional();
     }
 
-    public Optional<Token> setStatus(UUID clinicId, UUID tokenId, String status, Instant now) {
+    public Optional<Token> setStatus(UUID clinicId, UUID tokenId, String status, Instant now, int revision) {
         String extra = switch (status) {
             // The only honest record of when a visit ended.
             case Token.DONE -> ", completed_at = :now";
@@ -182,8 +182,11 @@ public class TokenRepository {
             default -> "";
         };
 
+        // A follow-up can be scheduled concurrently without taking the queue lock.
+        // Reject a restore if that writer changed this visit since we read it.
         var statement = jdbc.sql("update tokens set revision = revision + 1, status = :status" + extra
-                        + " where id = :id and clinic_id = :clinic returning *")
+                        + " where id = :id and clinic_id = :clinic and revision = :expected returning *")
+                .param("expected", revision)
                 .param("status", status)
                 .param("id", tokenId)
                 .param("clinic", clinicId);
