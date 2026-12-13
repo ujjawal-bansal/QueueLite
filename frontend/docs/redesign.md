@@ -10,6 +10,7 @@ Work starts at ef282ea on main. All fixtures under tests/browser are synthetic. 
 - [x] Public board and patient tracker
 - [x] Clinic home, access, report and follow-up pages
 - [x] Verify screenshots, flows, bundle, accessibility and narrow screens
+- [x] Reproduce lost replies, malformed responses, phone-entry errors and old tracking links. Check recovery at 320 px.
 
 ## Priorities
 
@@ -42,9 +43,15 @@ The [QR handoff](screens/after-handoff-390.png) opens where staff are working, i
 
 **Recoverability.** Registration and queue actions cannot overwrite one another while a write is pending. The desk keeps the eight-second undo for Done and No show, including inside the follow-up prompt. Saving a follow-up clears the undo, so restoring the visit cannot leave a scheduled reminder attached by mistake. The confirmation for a combined call directs users to Done when they need to schedule a return.
 
+**When registration loses a reply.** A network error can mean that the clinic issued a token and the response never arrived. The desk retains the form and IDs of existing visits in memory. On the usual refresh it checks for new tokens with the same name and phone. A single waiting match gives staff a [review action at 320 px](screens/after-recovery-320.png). Multiple matches direct staff to the report. A second submission of the same details requires confirmation. Staff should confirm the match with the patient before sharing. This safeguard covers the last uncertain submission in this tab. Preventing duplicates across devices or reloads would require server support for a unique request ID.
+
+**When the queue changes.** Moving a patient back is relative to their current position. Repeating the same request can move them twice, so the API client sends that action once. If a write cannot be confirmed, the last readable list stays in place and patient moves pause until a fresh queue arrives. An earlier poll cannot unlock the actions. Staff can refresh immediately or wait for the regular poll. A malformed response also leaves the list intact. Pasted Indian phone prefixes are removed only when ten local digits remain. The API and sharing links use those same digits.
+
 **Trust in the display.** One stepped-back token can break numeric order. A public display that prints the next integers would misdirect people. The existing public API exposes counts, recent calls and an anonymous look-up. An ordered next-token feed would require a backend change. Previous lookup timers and responses cannot replace a newer selection. The board labels stale data, and the patient ticket suppresses outdated travel instructions.
 
 **Polling and estimates.** Staff refresh every nine seconds with overlapping reads suppressed. The visible board retains ten-second polling. Patient intervals remain 10, 25, 60 or 120 seconds, with visibility and terminal-state checks. The tracker uses the API estimate in IST and flags a possible overrun at closing. With a valid estimate and one to three waiting patients ahead, it suggests leaving for the clinic. This matches the repository’s default reminder threshold. The tracking contract omits custom staff reminder settings and location data. The prompt cannot predict a journey or guarantee a consultation time.
+
+**Old links and missed turns.** The tracker compares the issue date with the HTTP response date in Asia/Kolkata, using the device clock if the header is unavailable. Earlier active visits show a previous-visit message in English or Hindi without today's queue or travel advice. Completed visits keep their closing message. After a missed turn, the patient can request a status check. Regular polling resumes if staff have restored the visit.
 
 **Shared interface.** The clinic keeps its eye mark. QueueLite’s Q identifies the product. Dark navy (#113540) frames the currently actionable token. Teal (#006C61) identifies primary controls on light surfaces and mint (#89EFD0) marks the next action on navy. Text accompanies status colours. The base stylesheet owns shared controls, focus rings, notices, skeletons and dialog rules. Route styles handle layout. Lucide supplies consistent line icons through named imports. A self-hosted variable DM Sans font gives staff forms consistent metrics. Public visitors use system fonts. The native dialog handles modal semantics and the shared wrapper manages keyboard cycling and dismissal.
 
@@ -54,15 +61,15 @@ For a cold visit to each route, the Chromium layout tests collect unique request
 
 | First visit | JS + CSS before | JS + CSS after | New font | Total after |
 | --- | ---: | ---: | ---: | ---: |
-| Home | 99.02 | 81.50 | 0 | 81.50 |
-| Patient | 99.02 | 86.05 | 0 | 86.05 |
-| Board | 99.02 | 85.20 | 0 | 85.20 |
-| Sign-in | 99.02 | 82.98 | 0 | 82.98 |
-| Staff desk | 99.02 | 97.00 | 36.93 | 133.93 |
-| Report | 99.02 | 89.85 | 36.93 | 126.78 |
-| Follow-ups | 99.02 | 90.19 | 36.93 | 127.12 |
+| Home | 99.02 | 81.63 | 0 | 81.63 |
+| Patient | 99.02 | 86.55 | 0 | 86.55 |
+| Board | 99.02 | 85.34 | 0 | 85.34 |
+| Sign-in | 99.02 | 83.11 | 0 | 83.11 |
+| Staff desk | 99.02 | 97.93 | 36.93 | 134.86 |
+| Report | 99.02 | 89.98 | 36.93 | 126.91 |
+| Follow-ups | 99.02 | 90.33 | 36.93 | 127.26 |
 
-The old single bundle loaded 93,763 bytes of JS plus 5,260 of CSS everywhere. The patient route dropped 13.1%. The first staff desk visit grew 35.3% including its font. The same hashed font can be reused across staff pages. The Vite build reports the QR generator separately at about 8.9 KB gzip, loaded only on handoff. For an especially bandwidth-limited deployment, system typography on staff screens is the first tradeoff to revisit.
+The old single bundle loaded 93,763 bytes of JS plus 5,260 of CSS everywhere. The patient route dropped 12.6%. The first staff desk visit grew 36.2% including its font. The same hashed font can be reused across staff pages. The Vite build reports the QR generator separately at about 8.9 KB gzip, loaded only on handoff. For an especially bandwidth-limited deployment, system typography on staff screens is the first tradeoff to revisit.
 
 ## Verification and handoff
 
@@ -77,10 +84,11 @@ npx playwright install chromium
 npm run test:browser -- --fully-parallel --workers=3
 ```
 
-- Clean install, lint, 35 Node tests and the Vite production build passed. All 26 Chromium tests passed using the local Chromium executable through CHROMIUM_PATH.
+- Clean install, lint, 39 Node tests and the Vite production build passed. All 36 Chromium tests passed using the local Chromium executable through CHROMIUM_PATH.
 - Eight layouts at 320, 360, 390, 480, 768, 1280, 1440, 1920 and 2560 px. All 72 checks passed without horizontal page overflow. Screenshots were reviewed at phone, tablet and desktop sizes.
 - Axe reported no violations for the selected WCAG 2.0, 2.1 and 2.2 A/AA rule tags at 390 and 1440 px across the eight layouts. The keyboard check caught a reverse-tab escape and now verifies cycling, Escape and focus restoration. No unexpected console errors in the layout checks. A 401 is expected for a signed-out session.
 - Tested sign-in, recovery unavailable, sign-out and expiry, token creation and reopening, QR generation and draft destinations, call, no-show, undo, push-back, completion, schedule failure and retry, follow-up confirmation, CSV download, delayed or failed requests, changed queues, empty and 120-patient days, tracker language and polling, stale links, anonymous lookups and TV mode.
+- Ten browser tests in the reliability suite cover pasted prefixes, extra digits, a lost receipt, two uncertain queue actions, a restored turn, earlier visits, exhausted retries and invalid write and refresh responses. The receipt review also passed at 320 px.
 - Production staff actions, actual cookie issuance by Spring, message delivery, device QR scanning, physical TV legibility, Safari, real screen readers and clinical usability sessions remain unverified. Test these with clinic staff on a separate staging API and validate the Hindi copy with local readers before release.
 
 ## Public interface references
