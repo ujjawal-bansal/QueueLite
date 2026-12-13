@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { patientView, messages } from '../src/lib/patient.js'
+import { earlierVisit, patientView, messages } from '../src/lib/patient.js'
 import { matchesSearch } from '../src/lib/search.js'
 
 for (const language of ['hi', 'en']) {
@@ -36,4 +36,15 @@ test('search matches a printed token, name or phone fragment', () => {
   for (const query of ['#120', '12', '789', ' VISITOR ', ''])
     assert.ok(matchesSearch(row, query))
   for (const query of ['20', '89', 'nothing']) assert.ok(!matchesSearch(row, query))
+})
+
+test('IST midnight separates old links even when both times are on the same UTC date', () => {
+  const issued = '2026-12-12T18:29:59Z'
+  const next = 'Sat, 12 Dec 2026 18:30:00 GMT'
+  assert.equal(earlierVisit(issued, next), true)
+  assert.equal(earlierVisit(issued, issued), false)
+  assert.equal(earlierVisit(issued, null, Date.parse(next)), true)
+  assert.equal(earlierVisit('invalid', next), false)
+  assert.equal(earlierVisit(undefined, next), false)
+  assert.equal(earlierVisit(issued, issued, Date.parse(next)), false)
 })

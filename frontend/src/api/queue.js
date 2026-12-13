@@ -43,7 +43,8 @@ async function request(path, options = {}) {
   }
 
   const method = (options.method || 'GET').toUpperCase()
-  const canRetry = RETRYABLE_METHODS.has(method)
+  const { allowRetry = true, onDate, ...fetchOptions } = options
+  const canRetry = allowRetry && RETRYABLE_METHODS.has(method)
   const attempts = canRetry ? RETRY_DELAYS_MS.length + 1 : 1
 
   let response
@@ -58,7 +59,7 @@ async function request(path, options = {}) {
           'Content-Type': 'application/json',
           ...options.headers,
         },
-        ...options,
+        ...fetchOptions,
       })
       lastError = null
     } catch {
@@ -78,9 +79,7 @@ async function request(path, options = {}) {
       continue
     }
 
-    if (lastError) {
-      throw lastError
-    }
+    // Fall through on the last failure so the UI leaves retry mode.
   }
 
   announceRetry({ retrying: false, attempt: 0, total: 0 })
@@ -97,10 +96,13 @@ async function request(path, options = {}) {
     throw new ApiError('Could not read server response', response.status)
   }
 
-  if (!response.ok || result.success === false) {
-    throw new ApiError(result.error || 'Request failed', response.status)
+  if (!response.ok || !result || result.success === false) {
+    throw new ApiError(result?.error || 'Request failed', response.status)
   }
 
+  // A previous-day token can still resolve. Prefer the response clock to
+  // the patient's phone clock without adding a request or changing the DTO.
+  onDate?.(response.headers.get('Date'))
   return result.data
 }
 
@@ -132,12 +134,26 @@ export function getClinic() {
   return request('/api/clinic')
 }
 
-export function getQueueToday(slug) {
-  return request(`/api/clinics/${slug}/queue/today`)
+export async function getQueueToday(slug) {
+  const queue = await request(`/api/clinics/${slug}/queue/today`)
+  if (!Array.isArray(queue?.tokens)) {
+    throw new ApiError('Could not read the queue.', 0)
+  }
+  return queue
+}
+
+// A successful HTTP status alone is insufficient for a queue update.
+// A partial response must leave the last usable list and form intact.
+async function writeToken(path, options) {
+  const token = await request(path, options)
+  if (!token?.id || !Number.isInteger(token.token_number) || !token.status) {
+    throw new ApiError('Could not confirm the token.', 0)
+  }
+  return token
 }
 
 export function addPatient(slug, patientName, patientPhone) {
-  return request(`/api/clinics/${slug}/tokens`, {
+  return writeToken(`/api/clinics/${slug}/tokens`, {
     method: 'POST',
     body: JSON.stringify({
       patient_name: patientName,
@@ -150,32 +166,34 @@ export function addPatient(slug, patientName, patientPhone) {
 // patients are seen in queue order, so there is one control, not one per row.
 // Not retried: it is a POST, and a repeat would call in two patients.
 export function callNext(slug) {
-  return request(`/api/clinics/${slug}/call-next`, { method: 'POST' })
+  return writeToken(`/api/clinics/${slug}/call-next`, { method: 'POST' })
 }
 
 // Puts a patient back in the queue with `places` more patients ahead of them,
 // counted from where they stand now.
 export function pushBackToken(slug, tokenId, places) {
-  return request(`/api/clinics/${slug}/tokens/${tokenId}/push-back`, {
+  return writeToken(`/api/clinics/${slug}/tokens/${tokenId}/push-back`, {
     method: 'PATCH',
+    // This is a relative move. Replaying a lost reply could move them twice.
+    allowRetry: false,
     body: JSON.stringify({ places }),
   })
 }
 
 export function completeToken(slug, tokenId) {
-  return request(`/api/clinics/${slug}/tokens/${tokenId}/done`, {
+  return writeToken(`/api/clinics/${slug}/tokens/${tokenId}/done`, {
     method: 'PATCH',
   })
 }
 
 export function restoreToken(slug, tokenId) {
-  return request(`/api/clinics/${slug}/tokens/${tokenId}/restore`, {
+  return writeToken(`/api/clinics/${slug}/tokens/${tokenId}/restore`, {
     method: 'PATCH',
   })
 }
 
 export function markNoShow(slug, tokenId) {
-  return request(`/api/clinics/${slug}/tokens/${tokenId}/no-show`, {
+  return writeToken(`/api/clinics/${slug}/tokens/${tokenId}/no-show`, {
     method: 'PATCH',
   })
 }
@@ -211,6 +229,6 @@ export function cancelFollowUp(slug, followUpId) {
   })
 }
 
-export function getTokenStatus(slug, tokenId) {
-  return request(`/api/clinics/${slug}/tokens/${tokenId}`)
+export function getTokenStatus(slug, tokenId, onDate) {
+  return request(`/api/clinics/${slug}/tokens/${tokenId}`, { onDate })
 }

@@ -21,9 +21,10 @@ import {
   UserRoundX,
   Undo2,
 } from 'lucide-react'
+import { newMatches } from '../lib/registration'
 import { formatClock } from '../lib/datetime'
 import StaffShell from '../components/StaffShell'
-import { Identity, Dialog, Notice, Loading } from '../components/UI'
+import { Identity, Dialog, Notice, Loading, Confirm } from '../components/UI'
 import Registration from '../components/Registration'
 import Consultation from '../components/Consultation'
 import PatientList from '../components/PatientList'
@@ -57,6 +58,12 @@ function getClinicDetails(queue, slug) {
     phone: clinic.phone || '',
     mapsUrl: clinic.maps_url || '',
   }
+}
+
+// Network loss, a gateway failure or an unreadable success response
+// can follow a write which the server has already committed.
+function mayHaveSucceeded(error) {
+  return error.status < 300 || error.status >= 500 || error.status === 408
 }
 
 function validateForm(form) {
@@ -96,6 +103,8 @@ function StaffDashboard() {
   const [loadError, setLoadError] = useState('')
   const [form, setForm] = useState({ patientName: '', patientPhone: '' })
   const [formErrors, setFormErrors] = useState({})
+  const [unconfirmed, setUnconfirmed] = useState(null)
+  const [confirmRetry, setConfirmRetry] = useState(false)
   const [isAdding, setIsAdding] = useState(false)
   const [successMessage, setSuccessMessage] = useState('')
   const [actionError, setActionError] = useState('')
@@ -108,11 +117,18 @@ function StaffDashboard() {
   const [isSavingFollowUp, setIsSavingFollowUp] = useState(false)
   const [followUpError, setFollowUpError] = useState('')
   const nameInputRef = useRef(null)
-  const lastMutationAtRef = useRef(0)
+  const queueRevision = useRef(0)
   // A poll that lands while a write is still in flight cannot be trusted: it
   // may already contain the row the write is about to report, or may predate
   // it. Either way the optimistic update is about to apply on top.
   const mutationsInFlightRef = useRef(0)
+
+  // Ignore overlapping polls even after a lost reply. A fresh read must
+  // confirm the outcome before another patient is called or moved.
+  function finishMutation() {
+    queueRevision.current += 1
+    mutationsInFlightRef.current -= 1
+  }
 
   const loadQueue = useCallback(
     async ({ silent = false } = {}) => {
@@ -122,7 +138,7 @@ function StaffDashboard() {
         setIsLoading(true)
       }
 
-      const startedAt = Date.now()
+      const revision = queueRevision.current
 
       try {
         const data = await getQueueToday(slug)
@@ -132,7 +148,7 @@ function StaffDashboard() {
         }
 
         // A poll begun before the last action carries pre-action data.
-        if (startedAt < lastMutationAtRef.current) {
+        if (revision !== queueRevision.current) {
           return
         }
 
@@ -150,7 +166,9 @@ function StaffDashboard() {
           return
         }
 
-        setLoadError(error.message)
+        if (revision === queueRevision.current && !mutationsInFlightRef.current) {
+          setLoadError(error.message)
+        }
       } finally {
         polling.current = false
         if (mountedRef.current && !silent) {
@@ -222,12 +240,28 @@ function StaffDashboard() {
   const autoReminders = Boolean(queue?.auto_reminders)
   const nextToken = waitingTokens[0]
 
-  function updateFormField(field, value) {
-    setForm((currentForm) => ({ ...currentForm, [field]: value }))
-    setFormErrors((currentErrors) => ({ ...currentErrors, [field]: '' }))
+  // Restrict recovery to the last ambiguous submission in this tab. No
+  // patient details are persisted, and the regular poll supplies the matches.
+  const retryingRegistration =
+    unconfirmed &&
+    unconfirmed.form.patientPhone === form.patientPhone &&
+    unconfirmed.form.patientName.trim().toLowerCase() === form.patientName.trim().toLowerCase()
+  const candidates = newMatches(queue?.tokens || [], retryingRegistration ? unconfirmed : null)
+  const recovered = candidates.length === 1 ? candidates[0] : null
+
+  function clearRegistration() {
+    setUnconfirmed(null)
+    setForm({ patientName: '', patientPhone: '' })
+    setFormErrors({})
+    nameInputRef.current?.focus()
   }
 
-  async function handleAddPatient(event) {
+  function updateFormField(field, value) {
+    setForm((currentForm) => ({ ...currentForm, [field]: value }))
+    setFormErrors((currentErrors) => ({ ...currentErrors, [field]: '', form: '' }))
+  }
+
+  function handleAddPatient(event) {
     event.preventDefault()
 
     if (isAdding || pendingTokenId) return
@@ -241,6 +275,16 @@ function StaffDashboard() {
       return
     }
 
+    if (retryingRegistration) {
+      setConfirmRetry(true)
+      return
+    }
+    submitRegistration()
+  }
+
+  async function submitRegistration() {
+    setConfirmRetry(false)
+    if (isAdding || pendingTokenId) return
     setIsAdding(true)
     setActionError('')
     setSuccessMessage('')
@@ -253,14 +297,10 @@ function StaffDashboard() {
         return
       }
 
-      lastMutationAtRef.current = Date.now()
-
       setQueue((currentQueue) => addTokenToQueue(currentQueue, token))
 
-      setForm({ patientName: '', patientPhone: '' })
-      setFormErrors({})
+      clearRegistration()
       setIssuedToken(token)
-      nameInputRef.current?.focus()
 
       // The number alone is not what the patient asks at the desk - they ask
       // how long, and by #80 that answer is the whole point of the queue.
@@ -287,10 +327,18 @@ function StaffDashboard() {
       }, 4000)
     } catch (error) {
       if (mountedRef.current && !handleAuthLoss(error)) {
-        setFormErrors({ form: error.message })
+        if (mayHaveSucceeded(error)) {
+          setUnconfirmed({
+            form,
+            knownIds: new Set(queue.tokens.map((token) => token.id)),
+            error: error.message,
+          })
+        } else {
+          setFormErrors({ form: error.message })
+        }
       }
     } finally {
-      mutationsInFlightRef.current -= 1
+      finishMutation()
 
       if (mountedRef.current) {
         setIsAdding(false)
@@ -298,10 +346,19 @@ function StaffDashboard() {
     }
   }
 
+  function reportActionFailure(error) {
+    if (handleAuthLoss(error)) return
+    if (mayHaveSucceeded(error)) {
+      setLoadError('The last action may have succeeded. Refresh the queue before acting again.')
+    } else {
+      setActionError(error.message)
+    }
+  }
+
   async function handleTokenAction(token, action) {
     // A second tap while the first is still in flight would fire the action
     // twice; on Call In that means closing out the wrong patient.
-    if (isAdding || pendingTokenId) {
+    if (loadError || isAdding || pendingTokenId) {
       return
     }
 
@@ -327,8 +384,6 @@ function StaffDashboard() {
     try {
       const updatedToken = await request(slug, token.id)
 
-      lastMutationAtRef.current = Date.now()
-
       if (mountedRef.current) {
         setQueue((currentQueue) => updateToken(currentQueue, updatedToken))
 
@@ -352,12 +407,10 @@ function StaffDashboard() {
       if (mountedRef.current) {
         setQueue(previousQueue)
 
-        if (!handleAuthLoss(error)) {
-          setActionError(error.message)
-        }
+        reportActionFailure(error)
       }
     } finally {
-      mutationsInFlightRef.current -= 1
+      finishMutation()
 
       if (mountedRef.current) {
         setPendingTokenId(null)
@@ -373,7 +426,7 @@ function StaffDashboard() {
    * stale, and calling in an already-seen patient skips a real one.
    */
   async function handleCallNext() {
-    if (isAdding || pendingTokenId || !nextToken) {
+    if (loadError || isAdding || pendingTokenId || !nextToken) {
       return
     }
 
@@ -387,8 +440,6 @@ function StaffDashboard() {
     try {
       const updatedToken = await callNext(slug)
 
-      lastMutationAtRef.current = Date.now()
-
       if (mountedRef.current) {
         // Reconcile from before the guess: if the server called in someone
         // else, applying its answer on top of the optimistic change would
@@ -400,12 +451,10 @@ function StaffDashboard() {
       if (mountedRef.current) {
         setQueue(previousQueue)
 
-        if (!handleAuthLoss(error)) {
-          setActionError(error.message)
-        }
+        reportActionFailure(error)
       }
     } finally {
-      mutationsInFlightRef.current -= 1
+      finishMutation()
 
       if (mountedRef.current) {
         setPendingTokenId(null)
@@ -422,7 +471,7 @@ function StaffDashboard() {
    * ahead of everybody who has been sitting there the whole time.
    */
   async function handlePushBack(token, places) {
-    if (isAdding || pendingTokenId) {
+    if (loadError || isAdding || pendingTokenId) {
       return
     }
 
@@ -434,8 +483,6 @@ function StaffDashboard() {
 
     try {
       const updatedToken = await pushBackToken(slug, token.id, places)
-
-      lastMutationAtRef.current = Date.now()
 
       if (mountedRef.current) {
         // Reconcile from before the action: a push-back reorders the queue, and
@@ -458,12 +505,10 @@ function StaffDashboard() {
       if (mountedRef.current) {
         setQueue(previousQueue)
 
-        if (!handleAuthLoss(error)) {
-          setActionError(error.message)
-        }
+        reportActionFailure(error)
       }
     } finally {
-      mutationsInFlightRef.current -= 1
+      finishMutation()
 
       if (mountedRef.current) {
         setPendingTokenId(null)
@@ -530,7 +575,11 @@ function StaffDashboard() {
         #{undoOffer.token.token_number} marked{' '}
         {undoOffer.action === 'done' ? 'done' : 'as no show'}
       </span>
-      <button className="link-button" disabled={busy || isSavingFollowUp} onClick={handleUndo}>
+      <button
+        className="link-button"
+        disabled={busy || !!loadError || isSavingFollowUp}
+        onClick={handleUndo}
+      >
         <Undo2 />
         Undo
       </button>
@@ -556,7 +605,10 @@ function StaffDashboard() {
         </p>
       )}
       {loadError && (
-        <Notice retry={() => loadQueue({ silent: !!queue })}>
+        <Notice
+          label={queue ? 'Refresh queue' : 'Try again'}
+          retry={() => loadQueue({ silent: !!queue })}
+        >
           {queue ? 'Updates interrupted. Showing the last known queue. ' : ''}
           {loadError}
         </Notice>
@@ -571,7 +623,7 @@ function StaffDashboard() {
               next={nextToken}
               onAction={handleTokenAction}
               onCall={handleCallNext}
-              busy={busy}
+              busy={busy || !!loadError}
             />
             {!followUpFor && undo}
             <a className="jump-to-list" href="#patients">
@@ -592,6 +644,13 @@ function StaffDashboard() {
               adding={isAdding}
               update={updateFormField}
               onSubmit={handleAddPatient}
+              recovery={
+                retryingRegistration
+                  ? { error: unconfirmed.error, recovered, multiple: candidates.length > 1 }
+                  : null
+              }
+              onReview={setIssuedToken}
+              onClear={clearRegistration}
             />
             <section className="panel totals">
               <h2>Today’s overview</h2>
@@ -646,9 +705,22 @@ function StaffDashboard() {
             missed={noShowTokens}
             onShare={setIssuedToken}
             onReturn={handlePushBack}
-            busy={busy}
+            busy={busy || !!loadError}
           />
         </div>
+      )}
+      {confirmRetry && (
+        <Confirm
+          title="Issue another token?"
+          action="Issue another token"
+          onCancel={() => setConfirmRetry(false)}
+          onConfirm={submitRegistration}
+        >
+          {recovered
+            ? 'Token #' + recovered.token_number + ' has the same name and number. '
+            : 'The last request may have succeeded. '}
+          Only continue if you have checked the queue and need a separate token.
+        </Confirm>
       )}
       {issuedToken && (
         <TokenHandoff

@@ -142,3 +142,9 @@
     padding: 6px 9px;
   }
 }
+.recheck {
+  width: 100%;
+  margin-top: 16px;
+  font-size: 1rem;
+  color: var(--teal);
+}

@@ -518,3 +518,15 @@
     min-width: 36px;
   }
 }
+
+.receipt-warning {
+  display: grid;
+  gap: 6px;
+  background: var(--sand);
+  padding: 14px;
+  border-radius: 9px;
+  font-size: 0.93rem;
+}
+.receipt-warning p {
+  color: #703d00;
+}
