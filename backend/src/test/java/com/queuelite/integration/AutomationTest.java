@@ -124,6 +124,19 @@ class AutomationTest extends ApiTestBase {
         assertThat(api.get(path).data().at("/token/checked_in_at").isTextual()).isTrue();
     }
 
+    @Test void restoringAndSchedulingTheSameVisitCannotBothWin() {
+        String resource = REG + "/" + id(staff.post(REG, body("Follow Up")).data());
+        staff.post(NEXT, null);
+        assertThat(staff.patch(resource + "/done", null).status()).isEqualTo(200);
+        var responses = race(2, i -> i == 0 ? staff.patch(resource + "/restore", null)
+                : staff.post(resource + "/follow-up", "{\"days\":7}"));
+        assertThat(responses.stream().filter(r -> r.status() == 409)).hasSize(1);
+        assertThat(responses.stream().filter(r -> r.status() / 100 == 2)).hasSize(1);
+        var visit = staff.get(CLINIC + "/queue/today").data().at("/tokens/0");
+        boolean scheduled = "scheduled".equals(visit.path("follow_up_status").asText());
+        assertThat(visit.get("status").asText()).isEqualTo(scheduled ? "done" : "waiting");
+    }
+
     @Test void repeatedDeferralsKeepTheirPlaceBeforeFutureArrivals() {
         JsonNode first = staff.post(REG, body("First")).data();
         JsonNode second = staff.post(REG, body("Second")).data();
