@@ -14,7 +14,7 @@ public record WaitWindow(Instant earliest, Instant estimate, Instant latest) {
     public static WaitWindow forecast(Clinic clinic, QueueState state, Token target, Instant now) {
         if (!(target.isWaiting() || Token.RESERVED.equals(target.status()))
                 || !IstTime.today(now).equals(target.tokenDay())) return null;
-        int ahead = QueueRules.countPatientsAhead(state.tokens(), target);
+        int ahead = QueueRules.projectedAhead(state.tokens(), target);
         long unconfirmed = state.tokens().stream().filter(t -> Token.RESERVED.equals(t.status())
                 && QueueRules.QUEUE_ORDER.compare(t, target) < 0).count();
         var active = state.tokens().stream().filter(t -> Token.IN_PROGRESS.equals(t.status())).findFirst();
@@ -45,7 +45,10 @@ public record WaitWindow(Instant earliest, Instant estimate, Instant latest) {
         }
         double remaining = occupied ? Math.max(typical * 0.25, typical - Math.max(0, elapsed)) : 0;
         double wait = Math.max(remaining, delay) + ahead * typical;
-        double margin = Math.max(2, 1.5 * spread * Math.sqrt(ahead + 1.0));
+        // Variation accumulates across patients. Estimating the pace from just
+        // a few observations adds uncertainty shared by all future visits.
+        double effectiveSamples = recent.size() < 3 ? 6 : recent.size();
+        double margin = Math.max(2, 1.9 * spread * Math.sqrt((ahead + 1.0) * (1 + ahead / effectiveSamples)));
         return new WaitWindow(at(now, Math.max(delay, wait - margin)), at(now, wait),
                 at(now, wait + margin + unconfirmed * typical));
     }
@@ -57,7 +60,8 @@ public record WaitWindow(Instant earliest, Instant estimate, Instant latest) {
     public static void describe(Map<String, Object> out, Clinic clinic, QueueState state, Token token, Instant now) {
         WaitWindow window = forecast(clinic, state, token, now);
         Instant estimate = window == null ? null : window.estimate();
-        out.put("patients_ahead", window == null ? 0 : QueueRules.countPatientsAhead(state.tokens(), token));
+        out.put("patients_ahead", window == null ? 0 : QueueRules.projectedAhead(state.tokens(), token));
+        out.put("missed_window", window != null && QueueRules.missedWindow(state.tokens(), token));
         out.put("estimated_ready_at", estimate);
         out.put("earliest_ready_at", window == null ? null : window.earliest());
         out.put("latest_ready_at", window == null ? null : window.latest());

@@ -87,12 +87,33 @@ public final class QueueRules {
         BigDecimal anchor = effectivePosition(others.get(anchorIndex));
 
         if (anchorIndex + 1 >= others.size()) {
-            // Last in the queue: a whole step past the back is plenty of room.
-            return anchor.add(BigDecimal.ONE);
+            return tailPosition(tokens, anchor);
         }
 
         BigDecimal follower = effectivePosition(others.get(anchorIndex + 1));
         return anchor.add(follower).divide(BigDecimal.valueOf(2)).stripTrailingZeros();
+    }
+
+    // Repeatedly moving people to the back must not push them behind
+    // the next walk-in. Leave the next integer free.
+    static BigDecimal tailPosition(List<Token> today, BigDecimal lastWaiting) {
+        int lastIssued = today.stream().mapToInt(Token::tokenNumber).max().orElse(0);
+        BigDecimal next = BigDecimal.valueOf(lastIssued + 1L);
+        // Older clients could produce positions above the highest issued number.
+        if (lastWaiting.compareTo(next) >= 0) return lastWaiting.add(BigDecimal.ONE);
+        return lastWaiting.max(BigDecimal.valueOf(lastIssued)).add(next).divide(BigDecimal.TWO);
+    }
+
+    // An unchecked reservation has provisional rank only. A later call moves
+    // its prospective check-in to the tail. Use the same rule for forecasts.
+    public static boolean missedWindow(List<Token> today, Token visit) {
+        return Token.RESERVED.equals(visit.status()) && today.stream().anyMatch(t ->
+                t.tokenNumber() > visit.tokenNumber() && t.calledInAt() != null);
+    }
+
+    public static int projectedAhead(List<Token> today, Token visit) {
+        return missedWindow(today, visit) ? (int) today.stream().filter(Token::isWaiting).count()
+                : countPatientsAhead(today, visit);
     }
 
     public record Context(Integer currentTokenNumber, int waitingCount) {}

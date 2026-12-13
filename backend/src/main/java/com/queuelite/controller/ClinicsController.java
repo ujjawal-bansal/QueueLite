@@ -64,6 +64,10 @@ public class ClinicsController {
         this.json = json;
     }
 
+    private boolean atCapacity(QueueState state) {
+        return !state.tokens().isEmpty() && writer.full(state.tokens().getLast().tokenNumber());
+    }
+
     // ---- public ----
 
     @GetMapping("/health")
@@ -101,7 +105,7 @@ public class ClinicsController {
         Map<String, Object> board = new LinkedHashMap<>();
         board.put("clinic", clinic.toPublic());
         board.put("paused_until", clinic.paused(queue.now()) ? clinic.pausedUntil() : null);
-        board.put("registration_closed", queue.today().equals(clinic.closedOn()));
+        board.put("registration_closed", queue.today().equals(clinic.closedOn()) || atCapacity(state));
         board.put("current_token_number", state.currentTokenNumber());
         board.put("waiting_count", state.waitingCount());
         board.put("seen_count", state.seenCount());
@@ -195,8 +199,10 @@ public class ClinicsController {
         data.put("no_show_count", state.noShowCount());
         data.put("total_today", state.totalToday());
         data.put("policy_version", clinic.policyVersion());
+        data.put("daily_limit", writer.capacity());
+        data.put("at_capacity", atCapacity(state));
         data.put("paused_until", clinic.paused(queue.now()) ? clinic.pausedUntil() : null);
-        data.put("registration_closed", queue.today().equals(clinic.closedOn()));
+        data.put("registration_closed", queue.today().equals(clinic.closedOn()) || atCapacity(state));
         data.put("minutes_per_patient", state.minutesPerPatient());
         data.put("pace_measured", state.paceMeasured());
         // The desk repeats this figure to patients, so it is told where the
@@ -204,7 +210,8 @@ public class ClinicsController {
         data.put("pace_source", state.paceSource());
         data.put("reminder_lead_patients", config.reminderLeadPatients());
         // Configured is not the same as deliverable.
-        data.put("auto_reminders", notifier.canSendHeadsUp());
+        data.put("auto_reminders", notifier.isWhatsAppEnabled() && notifier.canSendHeadsUp());
+        data.put("messaging_enabled", notifier.isWhatsAppEnabled());
         return ApiResponse.ok(data);
     }
 
@@ -216,7 +223,9 @@ public class ClinicsController {
         Clinic clinic = clinics.resolve(slug);
         TokenService.IssuedToken issued = tokens.issue(clinic, registration(body, false));
         Token token = issued.token();
-        QueueState state = queue.state(clinic, true);
+        // A new issue invalidates the old snapshot before reminders run. Reuse
+        // their post-commit read when available. Replays need a fresh lookup.
+        QueueState state = queue.state(clinic, issued.replay());
         Map<String, Object> data = json.convertValue(token, MAP);
         data.put("tracking_url", notifier.trackingUrl(clinic.slug(), token.id()));
         WaitWindow.describe(data, clinic, state, token, queue.now());

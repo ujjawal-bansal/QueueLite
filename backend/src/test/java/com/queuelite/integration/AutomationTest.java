@@ -116,9 +116,23 @@ class AutomationTest extends ApiTestBase {
         staff.post(REG,body("Early"));
         JsonNode waiting = staff.post(REG,body("Still waiting")).data();
         staff.post(NEXT,null);
+        var delayed = api.get(path).data();
+        assertThat(delayed.get("missed_window").asBoolean()).isTrue();
+        assertThat(delayed.get("patients_ahead").asInt()).isOne();
         assertThat(staff.patch(path+"/check-in",null).status()).isEqualTo(200);
         assertThat(id(staff.post(NEXT,null).data())).isEqualTo(id(waiting));
         assertThat(api.get(path).data().at("/token/checked_in_at").isTextual()).isTrue();
+    }
+
+    @Test void repeatedDeferralsKeepTheirPlaceBeforeFutureArrivals() {
+        JsonNode first = staff.post(REG, body("First")).data();
+        JsonNode second = staff.post(REG, body("Second")).data();
+        JsonNode third = staff.post(REG, body("Third")).data();
+        for (var visit : List.of(first, second, third))
+            assertThat(staff.patch(REG + "/" + id(visit) + "/push-back", "{\"places\":5}").status()).isEqualTo(200);
+        JsonNode fourth = staff.post(REG, body("New arrival")).data();
+        for (var visit : List.of(first, second, third, fourth))
+            assertThat(id(staff.post(NEXT, null).data())).isEqualTo(id(visit));
     }
 
     @Test void cancelledAndExpiredInvitationsCannotEnterTheQueue() {

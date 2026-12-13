@@ -67,6 +67,20 @@ public class TokenRepository {
                 .list();
     }
 
+    /** Number allocation runs under the clinic row lock. Read only the indexed key. */
+    public int lastNumber(UUID clinic, LocalDate day) {
+        return jdbc.sql("""
+                select coalesce(max(token_number),0) from tokens where clinic_id=:clinic and token_day=:day
+                """).param("clinic", clinic).param("day", day).query(Integer.class).single();
+    }
+
+    public List<String> activeNames(UUID clinic, LocalDate day, String phone) {
+        return jdbc.sql("""
+                select patient_name from tokens where clinic_id=:clinic and token_day=:day
+                and patient_phone=:phone and status in ('waiting','reserved','in_progress')
+                """).param("clinic", clinic).param("day", day).param("phone", phone).query(String.class).list();
+    }
+
     public int todayReads() {
         return todayReads.get();
     }
