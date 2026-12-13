@@ -78,7 +78,9 @@ test('confirm next, no show, undo, restore missed patient after two others', asy
   await page.getByRole('button', { name: /No shows/ }).click()
   await button(page, 'Back to queue').first().click()
   await button(page, '2').click()
-  await expect(page.getByRole('status').filter({ hasText: 'moved back' })).toBeVisible()
+  await expect(
+    page.getByRole('status').filter({ hasText: '#13 back in queue · 2 patients ahead' }),
+  ).toBeVisible()
   expect(state.calls).toContain('PATCH tokens/test-13/push-back')
   expect(state.calls).toContain('PATCH tokens/test-43/restore')
   await page.getByRole('button', { name: /Waiting/ }).click()

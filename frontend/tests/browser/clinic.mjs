@@ -37,19 +37,29 @@ export async function mockClinic(page, options = {}) {
     completed_at: status === 'done' ? at(n * 4 + 4) : null,
     queue_position: null,
   })
-  const tokens = Array.from({ length: options.count ?? 60 }, (_, i) =>
-    token(
-      i + 1,
-      i === 41 ? 'in_progress' : i > 41 ? 'waiting' : [12, 34].includes(i) ? 'no_show' : 'done',
-    ),
-  )
-  if (tokens[45]) tokens[45].queue_position = 48.5
-  const visits = [-2, 0, 2, 10].map((days_until, i) => ({
-    ...token(i + 1, 'done'),
-    days_until,
-    due_on: at(days_until * 1440).slice(0, 10),
-    note: i % 2 ? '' : 'Bring previous reports',
-  }))
+  const tokens =
+    options.tokens ??
+    Array.from({ length: options.count ?? 60 }, (_, i) =>
+      token(
+        i + 1,
+        i === 41
+          ? 'in_progress'
+          : i > 41
+            ? 'waiting'
+            : [12, 34].includes(i)
+              ? 'no_show'
+              : 'done',
+      ),
+    )
+  if (!options.tokens && tokens[45]) tokens[45].queue_position = 48.5
+  const visits =
+    options.visits ??
+    [-2, 0, 2, 10].map((days_until, i) => ({
+      ...token(i + 1, 'done'),
+      days_until,
+      due_on: at(days_until * 1440).slice(0, 10),
+      note: i % 2 ? '' : 'Bring previous reports',
+    }))
   const state = { signedIn: true, tokens, visits, calls: [], ...options }
   await page.route('**/*', async (route) => {
     const request = route.request()
@@ -152,17 +162,35 @@ export async function mockClinic(page, options = {}) {
       return ok({ ...item, ...estimate, patients_ahead: waiting.length, notified: false })
     }
     const [resource, id, action] = path.split('/')
-    if (resource === 'follow-ups' && method === 'PATCH')
-      return ok(
-        visits.splice(
-          visits.findIndex((v) => v.id === id),
-          1,
-        )[0],
-      )
+    if (resource === 'follow-ups' && method === 'PATCH') {
+      const index = visits.findIndex((v) => v.id === id)
+      if (index === -1) return fail(404)
+      return ok(visits.splice(index, 1)[0])
+    }
     const item = tokens.find((t) => t.id === id)
-    if (item && action === 'follow-up' && method === 'POST') return ok(request.postDataJSON())
+    if (item && action === 'follow-up' && method === 'POST') {
+      const { days, note } = request.postDataJSON()
+      const due_on = at(days * 1440).slice(0, 10)
+      Object.assign(item, {
+        follow_up_status: 'scheduled',
+        follow_up_due_on: due_on,
+        follow_up_note: note,
+      })
+      const followUp = { ...item, due_on, note, status: 'scheduled' }
+      if (days <= 30) visits.push({ ...followUp, days_until: days })
+      return ok(followUp)
+    }
     if (item && method === 'PATCH') {
-      if (action === 'push-back') item.queue_position = request.postDataJSON().places + 43.5
+      if (action === 'push-back') {
+        const position = (t) => t.queue_position ?? t.token_number
+        const index = Math.min(request.postDataJSON().places, waiting.length) - 1
+        if (index >= 0) {
+          const anchor = position(waiting[index])
+          item.queue_position = waiting[index + 1]
+            ? (anchor + position(waiting[index + 1])) / 2
+            : anchor + 1
+        }
+      }
       item.status = {
         'no-show': 'no_show',
         done: 'done',

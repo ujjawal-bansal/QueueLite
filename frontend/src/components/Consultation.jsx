@@ -1,13 +1,16 @@
 import { useState } from 'react'
 import { Check, UserRoundX, ArrowRight, Stethoscope, MoveRight } from 'lucide-react'
 import { Confirm } from './UI'
+import { visitUnchanged } from '../lib/queueState'
 
 export default function Consultation({ active, next, busy, onAction, onCall }) {
   const [confirm, setConfirm] = useState(null)
   // A poll can replace either patient while the confirmation is open.
-  const changed = confirm && (confirm.active !== active?.id || confirm.next !== next?.id)
+  const changed =
+    confirm &&
+    (!active || !visitUnchanged([active], confirm.active) || confirm.next !== next?.id || busy)
   function call() {
-    if (active) setConfirm({ active: active.id, next: next.id })
+    if (active) setConfirm({ active, next: next.id })
     else onCall()
   }
   return (

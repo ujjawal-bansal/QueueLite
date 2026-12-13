@@ -14,9 +14,8 @@ export class ApiError extends Error {
 
 // A sleeping free-tier server drops the first request while it wakes, which at
 // a clinic desk looks like the app is broken. Retry the safe-to-repeat calls
-// instead of surfacing that. POST is never retried: re-sending a token
-// creation that actually succeeded would issue the patient a second number.
-const RETRYABLE_METHODS = new Set(['GET', 'PATCH'])
+// instead of surfacing that. Even setting the same status twice could
+// overwrite another desk's work in between, so only reads are retried.
 // A free-tier instance takes 30-60s to come back from a redeploy or a sleep,
 // so a 10s window gave up while the server was still on its way. Cover a
 // realistic restart instead of making staff re-tap and wonder what broke.
@@ -44,7 +43,7 @@ async function request(path, options = {}) {
 
   const method = (options.method || 'GET').toUpperCase()
   const { allowRetry = true, onDate, ...fetchOptions } = options
-  const canRetry = allowRetry && RETRYABLE_METHODS.has(method)
+  const canRetry = allowRetry && method === 'GET'
   const attempts = canRetry ? RETRY_DELAYS_MS.length + 1 : 1
 
   let response
@@ -82,7 +81,7 @@ async function request(path, options = {}) {
     // Fall through on the last failure so the UI leaves retry mode.
   }
 
-  announceRetry({ retrying: false, attempt: 0, total: 0 })
+  if (canRetry) announceRetry({ retrying: false, attempt: 0, total: 0 })
 
   if (lastError) {
     throw lastError
@@ -134,8 +133,25 @@ export function getClinic() {
   return request('/api/clinic')
 }
 
-export async function getQueueToday(slug) {
-  const queue = await request(`/api/clinics/${slug}/queue/today`)
+// An explicit staff action can depend on records another desk just changed.
+// Keep the check short. A late retry must never trigger a delayed write.
+async function readRecords(path, verify) {
+  if (!verify) return request(path)
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 8000)
+  try {
+    return await request(path, {
+      allowRetry: false,
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function getQueueToday(slug, { verify = false } = {}) {
+  const queue = await readRecords(`/api/clinics/${slug}/queue/today`, verify)
   if (!Array.isArray(queue?.tokens)) {
     throw new ApiError('Could not read the queue.', 0)
   }
@@ -174,8 +190,6 @@ export function callNext(slug) {
 export function pushBackToken(slug, tokenId, places) {
   return writeToken(`/api/clinics/${slug}/tokens/${tokenId}/push-back`, {
     method: 'PATCH',
-    // This is a relative move. Replaying a lost reply could move them twice.
-    allowRetry: false,
     body: JSON.stringify({ places }),
   })
 }
@@ -206,8 +220,10 @@ export function getBoard(slug, tokenNumber) {
   return request(`/api/clinics/${slug}/board${query}`)
 }
 
-export function getFollowUps(slug) {
-  return request(`/api/clinics/${slug}/follow-ups`)
+export async function getFollowUps(slug, { verify = false } = {}) {
+  const data = await readRecords(`/api/clinics/${slug}/follow-ups`, verify)
+  if (!Array.isArray(data?.follow_ups)) throw new ApiError('Could not read follow-ups.', 0)
+  return data
 }
 
 export function addFollowUp(slug, tokenId, days, note) {

@@ -43,10 +43,13 @@ function FollowUpsPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [choice, setChoice] = useState(null)
+  const [conflict, setConflict] = useState('')
   const [feedback, setFeedback] = useState('')
   const [pendingId, setPendingId] = useState(null)
 
   const load = useCallback(async () => {
+    setIsLoading(true)
+    setLoadError('')
     try {
       const [data, clinicData] = await Promise.all([
         getFollowUps(slug),
@@ -54,7 +57,7 @@ function FollowUpsPage() {
       ])
 
       if (mountedRef.current) {
-        setFollowUps(data.follow_ups || [])
+        setFollowUps(data.follow_ups)
         setClinic(clinicData)
         setLoadError('')
       }
@@ -94,33 +97,48 @@ function FollowUpsPage() {
   )
 
   async function handleUpdate(followUp, action) {
-    if (pendingId) {
+    if (pendingId || isLoading || loadError) {
       return
     }
 
     setChoice(null)
+    setConflict('')
     setFeedback('')
     setLoadError('')
     setPendingId(followUp.id)
 
     const request = action === 'done' ? completeFollowUp : cancelFollowUp
-    const previous = followUps
-
-    // Optimistic: it leaves the list either way.
-    setFollowUps((current) => current.filter((item) => item.id !== followUp.id))
-
+    let sending = false
     try {
+      const { follow_ups: latest } = await getFollowUps(slug, { verify: true })
+      if (!mountedRef.current) return
+      setFollowUps(latest)
+      const current = latest.find((item) => item.id === followUp.id)
+      if (!current || current.due_on !== followUp.due_on || current.note !== followUp.note) {
+        setConflict('This follow-up changed or was already closed. Review the updated list.')
+        return
+      }
+      if (document.visibilityState === 'hidden') {
+        setConflict('The list was hidden. No change was sent. Please review the visit.')
+        return
+      }
+      sending = true
       await request(slug, followUp.id)
-      if (mountedRef.current)
+      if (mountedRef.current) {
+        setFollowUps(latest.filter((item) => item.id !== followUp.id))
         setFeedback(action === 'done' ? 'Return visit recorded.' : 'Follow-up cancelled.')
+      }
     } catch (error) {
       if (mountedRef.current) {
         if (error.status === 401) {
           window.location.reload()
           return
         }
-        setFollowUps(previous)
-        setLoadError(error.message)
+        setLoadError(
+          sending
+            ? 'Could not confirm this change. Refresh the list to check the visit.'
+            : 'Could not verify the follow-up. No change was sent.',
+        )
       }
     } finally {
       if (mountedRef.current) {
@@ -143,9 +161,23 @@ function FollowUpsPage() {
   return (
     <StaffShell
       title="Follow-ups"
-      subtitle={isLoading || loadError ? '' : followUps.length + ' open'}
+      subtitle={
+        isLoading || loadError
+          ? ''
+          : followUps.length + ' open · Overdue and due in the next 30 days'
+      }
     >
-      {loadError && <Notice retry={load}>{loadError}</Notice>}
+      {loadError && (
+        <Notice retry={load} label="Refresh list">
+          {loadError}
+        </Notice>
+      )}
+      {conflict && <Notice>{conflict}</Notice>}
+      {pendingId && (
+        <p className="feedback" role="status">
+          Checking follow-up…
+        </p>
+      )}
       {isLoading && <Loading>Loading follow-ups…</Loading>}
       {feedback && (
         <p className="feedback" role="status">
@@ -173,7 +205,7 @@ function FollowUpsPage() {
       ) : null}
 
       {!isLoading && !loadError && !pendingId && followUps.length === 0 ? (
-        <p className="empty-state">No follow-ups scheduled</p>
+        <p className="empty-state">No overdue visits or follow-ups due in the next 30 days</p>
       ) : null}
 
       {grouped.map((group) => (
@@ -228,7 +260,7 @@ function FollowUpsPage() {
                   <button
                     type="button"
                     className="restore-button"
-                    disabled={Boolean(pendingId)}
+                    disabled={Boolean(pendingId || loadError || isLoading)}
                     onClick={() => setChoice({ item: followUp, action: 'done' })}
                   >
                     <Check />
@@ -237,7 +269,7 @@ function FollowUpsPage() {
                   <button
                     type="button"
                     className="no-show-button"
-                    disabled={Boolean(pendingId)}
+                    disabled={Boolean(pendingId || loadError || isLoading)}
                     onClick={() => setChoice({ item: followUp, action: 'cancel' })}
                   >
                     Cancel
