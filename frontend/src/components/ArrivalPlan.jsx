@@ -1,18 +1,19 @@
 import { useState, useEffect } from 'react'
-import { departure } from '../lib/arrival'
+import { departure, journeyCheck } from '../lib/arrival'
 import { muteMessages } from '../api/queue'
 
-export function ArrivalPlan({ status, lang, stale }) {
+export function ArrivalPlan({ status, lang, stale, initialTravel = '' }) {
   const hi = lang === 'hi'
-  const [travel, setTravel] = useState('')
+  const [travel, setTravel] = useState(initialTravel)
   const [buffer, setBuffer] = useState('10')
   const [enabled, setEnabled] = useState(false)
   const [failed, setFailed] = useState(false)
   const [sent, setSent] = useState(false)
   const plan = stale ? null : departure(status, travel, buffer)
+  const risk = journeyCheck(status, travel) === 'risk'
   const leave = hi ? 'अब क्लिनिक के लिए निकलें।' : 'Leave for the clinic now.'
   useEffect(() => {
-    if (!enabled || !plan?.due || sent || document.visibilityState !== 'visible') return
+    if (!enabled || !plan?.due || risk || sent || document.visibilityState !== 'visible') return
     const timer = setTimeout(() => {
       try {
         new Notification('QueueLite', {
@@ -25,7 +26,7 @@ export function ArrivalPlan({ status, lang, stale }) {
       }
     }, 0)
     return () => clearTimeout(timer)
-  }, [enabled, plan?.due, hi, sent])
+  }, [enabled, plan?.due, risk, hi, sent])
   async function alert() {
     if (enabled) {
       setEnabled(false)
@@ -74,7 +75,15 @@ export function ArrivalPlan({ status, lang, stale }) {
         <strong role="status">
           {plan
             ? plan.due
-              ? leave
+              ? risk
+                ? hi
+                  ? 'रास्ते में आपका नंबर निकल सकता है। निकलने से पहले क्लिनिक से बात करें।'
+                  : 'Your turn may pass before you arrive. Call reception before travelling.'
+                : Number(travel) === 0
+                  ? hi
+                    ? 'काउंटर पर टोकन दिखाएँ।'
+                    : 'Check in at reception.'
+                  : leave
               : hi
                 ? `${plan.time} तक निकलें।`
                 : `Leave by ${plan.time}`

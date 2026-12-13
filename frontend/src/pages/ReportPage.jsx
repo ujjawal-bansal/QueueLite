@@ -203,6 +203,15 @@ function ReportPage() {
                 {arrivals.measured === 1 ? 'visit' : 'visits'} with both a check-in and a call.
                 Desk registration counts as arrival.
               </p>
+              {arrivals.observed > 0 && (
+                <p className="arrival-outcome">
+                  <strong>
+                    {arrivals.passed} of {arrivals.observed}
+                  </strong>{' '}
+                  recorded remote check-ins happened after a later number had been called.
+                  {arrivals.passed > 0 && ' Late arrivals joined at the back.'}
+                </p>
+              )}
             </section>
           ) : null}
           <section className="panel report-register" aria-label="Visit register">

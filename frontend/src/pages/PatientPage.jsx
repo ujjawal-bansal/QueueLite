@@ -160,7 +160,12 @@ function PatientPage() {
         </p>
       )}
       {!previous && token?.status === 'reserved' && (
-        <ArrivalPlan status={status} lang={language} stale={stale} />
+        <ArrivalPlan
+          status={status}
+          lang={language}
+          stale={stale}
+          initialTravel={location.state?.travel}
+        />
       )}
       {active && !stale && token?.notify_allowed && (
         <Mute slug={slug} id={tokenId} lang={language} onChange={recheck} />

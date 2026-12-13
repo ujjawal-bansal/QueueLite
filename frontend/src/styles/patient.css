@@ -209,3 +209,37 @@
   text-wrap: balance;
   font-size: clamp(1rem, 4.2vw, 1.15rem);
 }
+.trip-check {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  background: var(--tint);
+  border-radius: 12px;
+}
+.trip-check strong {
+  display: block;
+  font-size: 1.35rem;
+  color: var(--navy);
+}
+.trip-check span {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.trip-check > div:empty {
+  display: none;
+}
+.trip-check .trip-warning,
+.trip-check .trip-fit {
+  padding: 12px;
+  border-radius: 8px;
+  color: var(--navy);
+  font-weight: 600;
+  background: var(--sand);
+}
+.trip-check .trip-fit {
+  background: var(--mint);
+}
+.trip-check a {
+  margin-top: 10px;
+  width: 100%;
+}

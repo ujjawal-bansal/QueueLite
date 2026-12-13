@@ -8,6 +8,20 @@ export function windowLabel(data) {
     : ''
 }
 
+export function journeyCheck(data, travel) {
+  if (!data) return 'unavailable'
+  if (travel !== '' && (!/^\d{1,3}$/.test(travel) || Number(travel) > 240)) return 'invalid'
+  if (data.estimate_after_closing) return 'closing'
+  if (data.paused_until) return 'paused'
+  if (!windowLabel(data) || !Number.isFinite(Date.parse(data.as_of))) return 'unavailable'
+  if (travel === '') return 'unknown'
+  if (Number(travel) === 0) return 'here'
+  const center = Date.parse(data.estimated_ready_at) - Date.parse(data.as_of)
+  if (center <= Number(travel) * 60000) return 'risk'
+  const available = Date.parse(data.earliest_ready_at) - Date.parse(data.as_of)
+  return available <= (Number(travel) + 10) * 60000 ? 'tight' : 'fits'
+}
+
 // Inputs stay on this device. Use the server's clock rather than the phone's.
 // The lower end leaves room for the queue to move faster than the midpoint.
 export function departure(data, travel, buffer) {

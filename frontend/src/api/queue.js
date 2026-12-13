@@ -233,6 +233,25 @@ export function updatePolicy(slug, action, version) {
   })
 }
 
+export async function previewRegistration(slug, invite, signal) {
+  const details = await request(`/api/clinics/${slug}/join/preview`, {
+    method: 'POST',
+    signal,
+    body: JSON.stringify({ invite }),
+  })
+  if (
+    !details?.clinic ||
+    details.clinic.slug !== slug ||
+    !(Date.parse(details.expires_at) > Date.parse(details.as_of)) ||
+    !(Date.parse(details.earliest_ready_at) >= Date.parse(details.as_of)) ||
+    !(Date.parse(details.estimated_ready_at) >= Date.parse(details.earliest_ready_at)) ||
+    !(Date.parse(details.latest_ready_at) > Date.parse(details.estimated_ready_at)) ||
+    typeof details.estimate_after_closing !== 'boolean'
+  )
+    throw new Error('Could not verify this registration window.')
+  return details
+}
+
 export function registerRemotely(slug, details) {
   return request(`/api/clinics/${slug}/join`, { method: 'POST', body: JSON.stringify(details) })
 }
