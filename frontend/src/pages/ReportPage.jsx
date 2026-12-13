@@ -197,8 +197,11 @@ function ReportPage() {
                 </div>
               </div>
               <p>
-                Based on {arrivals.arrived} remote check-ins and {arrivals.measured} visits with
-                both a check-in and a call. Desk registration counts as arrival.
+                {arrivals.arrived} remote{' '}
+                {arrivals.arrived === 1 ? 'patient has' : 'patients have'} checked in. We
+                measured on-site waits for {arrivals.measured}{' '}
+                {arrivals.measured === 1 ? 'visit' : 'visits'} with both a check-in and a call.
+                Desk registration counts as arrival.
               </p>
             </section>
           ) : null}
