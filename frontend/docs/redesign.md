@@ -11,6 +11,7 @@ Work starts at ef282ea on main. All fixtures under tests/browser are synthetic. 
 - [x] Clinic home, access, report and follow-up pages
 - [x] Verify screenshots, flows, bundle, accessibility and narrow screens
 - [x] Reproduce lost replies, malformed responses, phone-entry errors and old tracking links. Check recovery at 320 px.
+- [x] Exercise two independent reception desks against one synthetic queue and verify conflicting actions, follow-up dates and stalled reads.
 
 ## Priorities
 
@@ -41,6 +42,12 @@ The [QR handoff](screens/after-handoff-390.png) opens where staff are working, i
 
 **One queue, different responsibilities.** Spring chooses who goes in next. The desk renders the server order, including deferred positions. Filtering starts from already indexed rows so the first search match never becomes “next” by mistake. The combined action checks the active and next IDs again when the operator confirms. The endpoint still resolves the actual front patient. A server-side precondition would be needed to eliminate races between separate desks completely.
 
+**Two reception desks.** Suppose both desks see #42 inside and #43 waiting. The first calls #43. The second still has its confirmation open. When that receptionist confirms, the desk reads the latest queue, sees that #43 is inside and [shows the updated queue](screens/after-shared-call-390.png) without sending a second call. It checks the active visit and the front of the line. An unrelated arrival at the back can go ahead without interrupting the call. For undo, completion and missed visits, it checks the specific token and its timestamps. The return message reports the number actually ahead, even when the queue is shorter than the selected delay.
+
+**Possible duplicates.** A matching name and mobile number on a waiting or active visit prompts a [token review](screens/after-shared-registration-320.png). Name matching ignores case and repeated spaces. A shared family phone alone never triggers this prompt. Staff can intentionally issue a separate token. The check runs again before submission in case a third visit arrived while staff were reviewing.
+
+**Follow-up changes.** Saving checks the original visit, and closing checks the open list, date and note. A change by another desk prompts a review. The form accepts whole days from 1 through 365 and preserves invalid input for correction. The server returns overdue visits and those due within 30 days. The [90-day example](screens/after-schedule-390.png) explains when the appointment will appear. The confirmation uses the due date returned by the server.
+
 **Recoverability.** Registration and queue actions cannot overwrite one another while a write is pending. The desk keeps the eight-second undo for Done and No show, including inside the follow-up prompt. Saving a follow-up clears the undo, so restoring the visit cannot leave a scheduled reminder attached by mistake. The confirmation for a combined call directs users to Done when they need to schedule a return.
 
 **When registration loses a reply.** A network error can mean that the clinic issued a token and the response never arrived. The desk retains the form and IDs of existing visits in memory. On the usual refresh it checks for new tokens with the same name and phone. A single waiting match gives staff a [review action at 320 px](screens/after-recovery-320.png). Multiple matches direct staff to the report. A second submission of the same details requires confirmation. Staff should confirm the match with the patient before sharing. This safeguard covers the last uncertain submission in this tab. Preventing duplicates across devices or reloads would require server support for a unique request ID.
@@ -49,7 +56,7 @@ The [QR handoff](screens/after-handoff-390.png) opens where staff are working, i
 
 **Trust in the display.** One stepped-back token can break numeric order. A public display that prints the next integers would misdirect people. The existing public API exposes counts, recent calls and an anonymous look-up. An ordered next-token feed would require a backend change. Previous lookup timers and responses cannot replace a newer selection. The board labels stale data, and the patient ticket suppresses outdated travel instructions.
 
-**Polling and estimates.** Staff refresh every nine seconds with overlapping reads suppressed. The visible board retains ten-second polling. Patient intervals remain 10, 25, 60 or 120 seconds, with visibility and terminal-state checks. The tracker uses the API estimate in IST and flags a possible overrun at closing. With a valid estimate and one to three waiting patients ahead, it suggests leaving for the clinic. This matches the repository’s default reminder threshold. The tracking contract omits custom staff reminder settings and location data. The prompt cannot predict a journey or guarantee a consultation time.
+**Polling and estimates.** The desk polls every nine seconds, skips polls during a change and ignores older responses. The visible board retains ten-second polling. Patient intervals remain 10, 25, 60 or 120 seconds, with visibility and terminal-state checks. The tracker uses the API estimate in IST and flags a possible overrun at closing. With a valid estimate and one to three waiting patients ahead, it suggests leaving for the clinic. This matches the repository’s default reminder threshold. The tracking contract omits custom staff reminder settings and location data. The prompt cannot predict a journey or guarantee a consultation time.
 
 **Old links and missed turns.** The tracker compares the issue date with the HTTP response date in Asia/Kolkata, using the device clock if the header is unavailable. Earlier active visits show a previous-visit message in English or Hindi without today's queue or travel advice. Completed visits keep their closing message. After a missed turn, the patient can request a status check. Regular polling resumes if staff have restored the visit.
 
@@ -61,15 +68,21 @@ For a cold visit to each route, the Chromium layout tests collect unique request
 
 | First visit | JS + CSS before | JS + CSS after | New font | Total after |
 | --- | ---: | ---: | ---: | ---: |
-| Home | 99.02 | 81.63 | 0 | 81.63 |
-| Patient | 99.02 | 86.55 | 0 | 86.55 |
-| Board | 99.02 | 85.34 | 0 | 85.34 |
-| Sign-in | 99.02 | 83.11 | 0 | 83.11 |
-| Staff desk | 99.02 | 97.93 | 36.93 | 134.86 |
-| Report | 99.02 | 89.98 | 36.93 | 126.91 |
-| Follow-ups | 99.02 | 90.33 | 36.93 | 127.26 |
+| Home | 99.02 | 81.72 | 0 | 81.72 |
+| Patient | 99.02 | 86.63 | 0 | 86.63 |
+| Board | 99.02 | 85.42 | 0 | 85.42 |
+| Sign-in | 99.02 | 83.20 | 0 | 83.20 |
+| Staff desk | 99.02 | 98.84 | 36.93 | 135.78 |
+| Report | 99.02 | 90.06 | 36.93 | 127.00 |
+| Follow-ups | 99.02 | 90.68 | 36.93 | 127.61 |
 
-The old single bundle loaded 93,763 bytes of JS plus 5,260 of CSS everywhere. The patient route dropped 12.6%. The first staff desk visit grew 36.2% including its font. The same hashed font can be reused across staff pages. The Vite build reports the QR generator separately at about 8.9 KB gzip, loaded only on handoff. For an especially bandwidth-limited deployment, system typography on staff screens is the first tradeoff to revisit.
+The old single bundle loaded 93,763 bytes of JS plus 5,260 of CSS everywhere. The patient route dropped 12.5%. The first staff desk visit grew 37.1% including its font. The same hashed font can be reused across staff pages. The Vite build reports the QR generator separately at about 8.9 KB gzip, loaded only on handoff. For an especially bandwidth-limited deployment, system typography on staff screens is the first tradeoff to revisit.
+
+### Request cost and remaining race
+
+Before a guarded desk action, the client makes one extra read of the existing queue or follow-up endpoint. This adds a network round trip to protect against stale decisions. A test with 120 synthetic visits measured one verification response of 27,758 bytes before compression. The clinic response can differ in size. The read times out after eight seconds. A failed check leaves the form or last readable list available and sends no change. Normal reads retain cold-start retries. The client never automatically replays a write, since a second status change could undo another desk’s work.
+
+The Spring queue snapshot can be cached for 2.5 seconds and staff writes invalidate it. Two desks can still both read before either writes. If the call endpoint returns a different patient, the desk identifies the actual token and pauses further moves until the next refresh. An atomic server check of the expected front and active visit, plus a unique request ID for each registration, would close the remaining gaps. These require separate backend work.
 
 ## Verification and handoff
 
@@ -84,11 +97,12 @@ npx playwright install chromium
 npm run test:browser -- --fully-parallel --workers=3
 ```
 
-- Clean install, lint, 39 Node tests and the Vite production build passed. All 36 Chromium tests passed using the local Chromium executable through CHROMIUM_PATH.
+- Clean install, lint, 43 Node tests and the Vite production build passed. All 53 Chromium tests passed using the local Chromium executable through CHROMIUM_PATH.
 - Eight layouts at 320, 360, 390, 480, 768, 1280, 1440, 1920 and 2560 px. All 72 checks passed without horizontal page overflow. Screenshots were reviewed at phone, tablet and desktop sizes.
 - Axe reported no violations for the selected WCAG 2.0, 2.1 and 2.2 A/AA rule tags at 390 and 1440 px across the eight layouts. The keyboard check caught a reverse-tab escape and now verifies cycling, Escape and focus restoration. No unexpected console errors in the layout checks. A 401 is expected for a signed-out session.
 - Tested sign-in, recovery unavailable, sign-out and expiry, token creation and reopening, QR generation and draft destinations, call, no-show, undo, push-back, completion, schedule failure and retry, follow-up confirmation, CSV download, delayed or failed requests, changed queues, empty and 120-patient days, tracker language and polling, stale links, anonymous lookups and TV mode.
 - Ten browser tests in the reliability suite cover pasted prefixes, extra digits, a lost receipt, two uncertain queue actions, a restored turn, earlier visits, exhausted retries and invalid write and refresh responses. The receipt review also passed at 320 px.
+- Seventeen shared-desk tests include a pair of browser contexts with independent request logs, a lost status reply, duplicate review, changed follow-ups, navigation during verification, a timeout, a conflicting server reply and a short queue.
 - Production staff actions, actual cookie issuance by Spring, message delivery, device QR scanning, physical TV legibility, Safari, real screen readers and clinical usability sessions remain unverified. Test these with clinic staff on a separate staging API and validate the Hindi copy with local readers before release.
 
 ## Public interface references
