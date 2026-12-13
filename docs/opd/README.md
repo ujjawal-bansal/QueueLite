@@ -1,10 +1,10 @@
 # QueueLite · OPD automation engineering report
 
-**13 December 2026 · Review build** · [Progress and handover](PROGRESS.md) · [Experiments and reproduction](EVALUATION.md) · [Costs, pilot and rollback](PILOT.md)
+**14 December 2026 · Review build** · [Progress and handover](PROGRESS.md) · [Experiments and reproduction](EVALUATION.md) · [Costs, pilot and rollback](PILOT.md)
 
-A person can now register at home through a private invitation, see a changing time range, plan the journey and check in at reception. The doctor can keep seeing people already present. In a busy synthetic day, average time waiting inside fell by 18.58 minutes. Capacity remained close to 78 completions per eight hours. The next decision is whether a clinic can make remote arrivals reliable enough without adding more work at reception.
+A person can now check whether the trip fits before giving their name or phone number, register at home through a private invitation, see a changing time range, plan the journey and check in at reception. The doctor can keep seeing people already present. In a busy synthetic day, average time waiting inside fell by 18.64 minutes. Capacity remained close to 78 completions per eight hours. The next decision is whether a clinic can make remote arrivals reliable enough without adding more work at reception.
 
-This is a review branch based on [frontend redesign #6](https://github.com/ujjawal-bansal/QueueLite/pull/6), revision `937c7f3`. Public routes were inspected read-only. Implementation evidence comes from source, automated tests, local browser sessions and synthetic schedules. No live clinic records, real messages, paid services, deployment or pilot were used. The screenshots below show a disposable clinic with simulated people and a controlled clock.
+This is [PR #7](https://github.com/ujjawal-bansal/QueueLite/pull/7), a review branch based on [frontend redesign #6](https://github.com/ujjawal-bansal/QueueLite/pull/6), revision `937c7f3`. Public routes were inspected read-only. Implementation evidence comes from source, automated tests, local browser sessions and synthetic schedules. No live clinic records, real messages, paid services, deployment or pilot were used. The screenshots below show a disposable clinic with simulated people and a controlled clock.
 
 ## What the evidence supports
 
@@ -37,9 +37,15 @@ The reviewed code is React 19 with Vite, a Java 21 Spring Boot application and J
 
 **At reception.** Register a walk-in with a name and ten-digit mobile, record an automatic messaging choice when available, and give a token number or private QR. A staff member can give the number verbally or on paper. People without a usable phone still need the clinic's assisted fallback. A desk registration records arrival immediately. For someone at home, select **Invite patient** and share the individual QR or link privately. The patient enters the two fields. Verify the name and mobile suffix on arrival, then select **Check in**. A cancellation is confirmed and irreversible in this interface.
 
-**On the patient’s phone.** Choose English or Hindi. Read the late-arrival rule, agree to share the information and submit. The returned private tracker shows the number and the changing estimate. Enter travel minutes and a buffer if useful. Both stay in this browser. An optional foreground browser alert asks the patient to check the departure time. The ticket explains when to contact reception. Show the number on arrival. After the visit, staff can record and share a follow-up date separately.
+**On the patient’s phone.** Choose English or Hindi. Opening a valid invitation shows an estimated call window, without booking a place. Enter optional travel minutes to see a warning if the trip may take longer than the wait. The estimate refreshes before the first submission. A worse warning pauses submission for review. Read the late-arrival rule, agree to share the information and submit. The returned private tracker shows the number and the changing estimate. The tracker starts with the travel minutes from the form. Adjust the time and buffer if useful. Both stay in this browser. An optional foreground browser alert asks the patient to check the departure time. The ticket explains when to contact reception. Show the number on arrival. After the visit, staff can record and share a follow-up date separately.
 
 **During a disruption.** Pause calls for 15 minutes, resume early or let the pause lapse. The board and tracker change on refresh. Close registration separately when capacity runs out. If the doctor cannot return, stop intake, coordinate individually with accepted patients and use the downtime procedure. The software makes no medical urgency decisions. Staff escalate concerns to the clinician through the clinic’s existing process.
+
+### Pre-registration warning
+
+The [second synthetic comparison](EVALUATION.md#travel-check-and-alternatives) found a key tradeoff. At 100 requests per day the strong warning identified 26 of 30 missed turns. Forcing everyone who received any caution to join at the desk led to substantially longer on-site waits for the invited group. The warning stays optional and carries no automatic loss of rank.
+
+<img src="trip-warning.png" width="310" alt="Private invitation warning and clinic contact before sharing a name or phone number">
 
 | Private registration | Journey planning |
 |---|---|
@@ -81,7 +87,10 @@ sequenceDiagram
   API->>DB: Store digest and expiry
   API-->>Desk: Return one code
   Desk-->>Patient: Share link privately
-  Patient->>API: Submit details, consent, code and request ID
+  Patient->>API: Preview using invitation code only
+  API-->>Patient: Return times and clinic details
+  Patient->>Patient: Compare local travel minutes
+  Patient->>API: Recheck then submit consent, details, code and request ID
   API->>DB: Lock clinic and check link, limits and key
   alt First valid submission
     API->>DB: Insert reservation and consume code atomically
@@ -129,6 +138,7 @@ Paths here follow `/api/clinics/{slug}`. [ClinicsController](../../backend/src/m
 | Operation | Caller and effect |
 |---|---|
 | `POST /invitations` | Signed-in staff. Returns a random one-use code and expiry, capped at 15 minutes or closing, whichever comes first. Creating an invitation reserves no capacity. |
+| `POST /join/preview` | Valid unredeemed invitation only. Returns public clinic details, a new arrival forecast, expiry and timing flags. A separate preview budget protects join availability. The final join revalidates everything under the lock. |
 | `POST /join` | Private code, request UUID, patient name, mobile and explicit consent. Returns only ticket ID and number. The live code and same key can recover a lost response with matching details until expiry. |
 | `POST /tokens` | Staff. Send `request_id` for idempotency. A matching retry returns 200 and `replayed`, initial creation returns 201. `separate` confirms an intentional second matching visit. `notify_allowed` defaults to false. |
 | `GET /queue/today` | Staff. Includes visit revisions, expected arrivals, daily capacity, pause, closure, policy version and messaging capability. |
@@ -141,7 +151,7 @@ Paths here follow `/api/clinics/{slug}`. [ClinicsController](../../backend/src/m
 
 A 409 means the requested transition or registration is incompatible with current state. Refresh and reconcile before retrying. The API still accepts legacy empty call-next requests and optional revisions. Those clients lack the updated desk's stale-intent check. Staff-only explicit call-in selects a particular eligible waiting patient. Review its use and retire unguarded clients before adding independent desks.
 
-The schema adds `policy_version`, `closed_on` and `paused_until` to clinics. Visits gain `remote`, `checked_in_at`, `registration_key`, `revision` and `notify_allowed`. A partial uniqueness constraint limits active consultations to one per clinic and day. Another prevents duplicate request keys in a clinic. Existing patients get no inferred messaging consent or historical arrival timestamp. Remote reservations must be checked in before becoming callable. The invitation table stores a SHA-256 digest, clinic, expiry and redeemed ticket reference. PostgreSQL row-level security is enabled on that table with no anonymous access policy. The server needs an authorized database role.
+The schema adds `policy_version`, `closed_on` and `paused_until` to clinics. Visits gain `remote`, `checked_in_at`, `passed_at_check_in`, `registration_key`, `revision` and `notify_allowed`. A partial uniqueness constraint limits active consultations to one per clinic and day. Another prevents duplicate request keys in a clinic. Existing patients get no inferred messaging consent or historical arrival timestamp. Remote reservations must be checked in before becoming callable. The invitation table stores a SHA-256 digest, clinic, expiry and redeemed ticket reference. PostgreSQL row-level security is enabled on that table with no anonymous access policy. The server needs an authorized database role.
 
 ## Information boundaries
 
@@ -150,7 +160,7 @@ The schema adds `policy_version`, `closed_on` and `paused_until` to clinics. Vis
 | Private QR | Code stays in the URL fragment until submitted in a request body. It can still be copied or photographed. Expired records are removed on subsequent invitation creation. |
 | Patient page | A ticket ID works like a key. It exposes status and timing and can show the first name on an active same-day visit. It never returns the mobile. Older ticket metadata remains readable to a link holder. |
 | Board | Token numbers, counts, clinic contact details and timing. The numeric lookup reveals visit state. No patient name, patient phone or private link. |
-| Desk and report | Authenticated staff retain access to names, contact details, follow-ups and identifiable CSV files. Data quality counts distinguish missing arrival evidence from zero minutes. |
+| Desk and report | Authenticated staff retain access to names, contact details, follow-ups and identifiable CSV files. Counts distinguish missing arrival evidence from zero minutes. The new nullable arrival outcome is captured atomically at check-in, excluded from public views and included in the staff CSV. It records if a later number had already been called according to queue state at check-in. |
 | Travel and analytics | Journey and buffer stay on the device. The browser computes daily aggregates using the staff response. No GPS, external routing provider, symptom collection or model inference. |
 | Notifications | New desk registrations require opt-in for automation. The patient can mute future updates. Remote visits remain opted out. A reminder rechecks status, revision, consent and pause when claiming. A message already in flight may arrive after a mute. |
 

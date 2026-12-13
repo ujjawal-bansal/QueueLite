@@ -214,7 +214,7 @@ takes effect without a deploy.
 | `token_day` | the Kolkata day it counts towards, stored not derived |
 | `status` | `reserved`, `waiting`, `in_progress`, `done`, `no_show`, `cancelled` |
 | `registration_key`, `revision` | retry identity and version of a visit |
-| `remote`, `checked_in_at`, `notify_allowed` | source, arrival and messaging preference |
+| `remote`, `checked_in_at`, `passed_at_check_in`, `notify_allowed` | source, arrival, order at check-in and messaging preference |
 | `queue_position` | effective rank for deferred visits and late arrivals |
 | `called_in_at`, `completed_at` | when they were called and when the visit ended |
 | `heads_up_sent_at`, `turn_notified_at` | reminder claims, one send each |
@@ -242,6 +242,7 @@ All responses are `{ success, data }` or `{ success, error }`.
 | `GET` | `/api/clinics/:slug/queue/today` | **staff** |
 | `POST` | `/api/clinics/:slug/tokens` | **staff** |
 | `POST` | `/api/clinics/:slug/invitations` or `/availability` | **staff** |
+| `POST` | `/api/clinics/:slug/join/preview` | unused private invitation |
 | `POST` | `/api/clinics/:slug/join` | invitation and consent |
 | `POST` | `/api/clinics/:slug/tokens/:id/mute` | tracking link |
 | `PATCH` | `/api/clinics/:slug/tokens/:id/check-in` or `/cancel` | **staff** |
