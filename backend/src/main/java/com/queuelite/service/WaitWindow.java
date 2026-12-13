@@ -17,6 +17,16 @@ public record WaitWindow(Instant earliest, Instant estimate, Instant latest) {
         int ahead = QueueRules.projectedAhead(state.tokens(), target);
         long unconfirmed = state.tokens().stream().filter(t -> Token.RESERVED.equals(t.status())
                 && QueueRules.QUEUE_ORDER.compare(t, target) < 0).count();
+        return forecast(clinic, state, ahead, unconfirmed, now);
+    }
+
+    /** Forecast the next issued place without allocating a number or creating a visit. */
+    public static WaitWindow forNewArrival(Clinic clinic, QueueState state, Instant now) {
+        long pending = state.tokens().stream().filter(t -> Token.RESERVED.equals(t.status())).count();
+        return forecast(clinic, state, state.waitingCount(), pending, now);
+    }
+
+    private static WaitWindow forecast(Clinic clinic, QueueState state, int ahead, long unconfirmed, Instant now) {
         var active = state.tokens().stream().filter(t -> Token.IN_PROGRESS.equals(t.status())).findFirst();
         double elapsed = active.filter(t -> t.calledInAt() != null)
                 .map(t -> Duration.between(t.calledInAt().toInstant(), now).toMillis() / 60000.0).orElse(0.0);

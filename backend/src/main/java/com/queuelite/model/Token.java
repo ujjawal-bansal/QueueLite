@@ -28,7 +28,8 @@ public record Token(
         String followUpStatus,
         OffsetDateTime headsUpSentAt,
         OffsetDateTime turnNotifiedAt,
-        int revision, boolean remote, OffsetDateTime checkedInAt, boolean notifyAllowed) {
+        int revision, boolean remote, OffsetDateTime checkedInAt, boolean notifyAllowed,
+        Boolean passedAtCheckIn) {
 
     public static final String RESERVED = "reserved";
     public static final String CANCELLED = "cancelled";

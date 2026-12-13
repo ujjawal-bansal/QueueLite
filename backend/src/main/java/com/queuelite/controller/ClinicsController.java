@@ -269,6 +269,12 @@ public class ClinicsController {
         return ApiResponse.ok(writer.invite(clinics.resolve(slug)));
     }
 
+    @PostMapping("/clinics/{slug}/join/preview")
+    @RateLimited(Budget.PREVIEW)
+    public ApiResponse<QueueWriter.JourneyPreview> preview(@PathVariable String slug, @RequestBody JsonNode body) {
+        return ApiResponse.ok(writer.preview(clinics.resolve(slug), uuid(body, "invite")));
+    }
+
     @PostMapping("/clinics/{slug}/join")
     @RateLimited(Budget.JOIN)
     public ApiResponse<Map<String, Object>> join(@PathVariable String slug, @RequestBody JsonNode body) {

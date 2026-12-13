@@ -8,6 +8,21 @@ import org.springframework.test.context.TestPropertySource;
 
 @TestPropertySource(properties = {"OPD_DAILY_LIMIT=1","OPD_REMOTE_LIMIT=1"})
 class IntakeLimitTest extends ApiTestBase {
+    @Test void previewNeverHoldsTheLastSlotAgainstAWalkIn() {
+        resetDay();
+        var staff = signedIn();
+        var code = staff.post(CLINIC + "/invitations", null).data().get("code").asText();
+        String preview = "{\"invite\":\"" + code + "\"}";
+        assertThat(api.post(CLINIC + "/join/preview", preview).status()).isEqualTo(200);
+        assertThat(issue(staff, "Walk In", "0000000001").status()).isEqualTo(201);
+        assertThat(api.post(CLINIC + "/join/preview", preview).status()).isEqualTo(409);
+        String payload = """
+                {"invite":"%s","request_id":"%s","patient_name":"Remote","patient_phone":"0000000002","consent":true}
+                """.formatted(code, java.util.UUID.randomUUID());
+        assertThat(api.post(CLINIC + "/join", payload).status()).isEqualTo(409);
+        assertThat(staff.get(CLINIC + "/queue/today").data().get("total_today").asInt()).isOne();
+    }
+
     @Test void lastSlotIsAtomicAndManualReopeningCannotOverbook() {
         resetDay();
         var staff = signedIn();

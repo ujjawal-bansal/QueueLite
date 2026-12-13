@@ -44,7 +44,8 @@ public class TokenRepository {
             timestamp(rs, "heads_up_sent_at"),
             timestamp(rs, "turn_notified_at"),
             rs.getInt("revision"), rs.getBoolean("remote"),
-            timestamp(rs, "checked_in_at"), rs.getBoolean("notify_allowed"));
+            timestamp(rs, "checked_in_at"), rs.getBoolean("notify_allowed"),
+            rs.getObject("passed_at_check_in", Boolean.class));
 
     private final JdbcClient jdbc;
     /** How many times today's queue was read from the database; the tests watch it. */
@@ -198,11 +199,12 @@ public class TokenRepository {
         return statement.query(TOKEN).optional();
     }
 
-    public Token checkIn(UUID clinic, UUID token, BigDecimal position, Instant now) {
+    public Token checkIn(UUID clinic, UUID token, BigDecimal position, boolean passed, Instant now) {
         return jdbc.sql("""
                 update tokens set status='waiting', checked_in_at=:now, queue_position=:position,
-                    revision=revision+1 where id=:id and clinic_id=:clinic and status='reserved' returning *
-                """).param("now", utc(now)).param("position", position)
+                    passed_at_check_in=:passed, revision=revision+1
+                 where id=:id and clinic_id=:clinic and status='reserved' returning *
+                """).param("now", utc(now)).param("position", position).param("passed", passed)
                 .param("id", token).param("clinic", clinic).query(TOKEN).single();
     }
 
