@@ -12,6 +12,7 @@ Work starts at ef282ea on main. All fixtures under tests/browser are synthetic. 
 - [x] Verify screenshots, flows, bundle, accessibility and narrow screens
 - [x] Reproduce lost replies, malformed responses, phone-entry errors and old tracking links. Check recovery at 320 px.
 - [x] Exercise two independent reception desks against one synthetic queue and verify conflicting actions, follow-up dates and stalled reads.
+- [x] Verify Hindi number entry and TV mode. Simulate a phone going offline, a hidden board, a stalled request and a link that stops working.
 
 ## Priorities
 
@@ -38,6 +39,14 @@ The live home, public board and passcode gate were inspected read-only. All capt
 
 The [QR handoff](screens/after-handoff-390.png) opens where staff are working, including when they need to send a link again. The image is generated locally when needed. A failed QR never hides SMS, WhatsApp or the copy action. A failed clipboard operation reveals a selectable link.
 
+### What patients see when checking a number
+
+| Situation | Screen | Expected behaviour |
+| --- | --- | --- |
+| A patient enters #४५ | [Hindi lookup, 390 px](screens/after-lookup-hi-390.png) | The result uses #45 to match the printed slip. Editing removes the previous answer at once. |
+| The phone loses its connection | [Offline ticket, 390 px](screens/after-offline-390.png) | The patient keeps their number, the time of the last update and the clinic phone button. Travel advice and calls disappear. |
+| Staff switch to the shared TV | [Hindi display, 1920 × 1080](screens/after-tv-hi-1920.png) | The board clears the form and stops requesting the individual number. It shows aggregate counts and called numbers without patient names or contact details. |
+
 ## Engineering decisions for review
 
 **One queue, different responsibilities.** Spring chooses who goes in next. The desk renders the server order, including deferred positions. Filtering starts from already indexed rows so the first search match never becomes “next” by mistake. The combined action checks the active and next IDs again when the operator confirms. The endpoint still resolves the actual front patient. A server-side precondition would be needed to eliminate races between separate desks completely.
@@ -56,7 +65,11 @@ The [QR handoff](screens/after-handoff-390.png) opens where staff are working, i
 
 **Trust in the display.** One stepped-back token can break numeric order. A public display that prints the next integers would misdirect people. The existing public API exposes counts, recent calls and an anonymous look-up. An ordered next-token feed would require a backend change. Previous lookup timers and responses cannot replace a newer selection. The board labels stale data, and the patient ticket suppresses outdated travel instructions.
 
-**Polling and estimates.** The desk polls every nine seconds, skips polls during a change and ignores older responses. The visible board retains ten-second polling. Patient intervals remain 10, 25, 60 or 120 seconds, with visibility and terminal-state checks. The tracker uses the API estimate in IST and flags a possible overrun at closing. With a valid estimate and one to three waiting patients ahead, it suggests leaving for the clinic. This matches the repository’s default reminder threshold. The tracking contract omits custom staff reminder settings and location data. The prompt cannot predict a journey or guarantee a consultation time.
+**A number must have one meaning.** The lookup accepts a printed #, leading zeroes and Devanagari digits. A range such as 4-5 prompts a correction because joining the digits would select someone else's token. Editing cancels the pending lookup and any delayed retries. Clearing a valid result keeps the next board refresh on its existing schedule. The client checks the clinic and requested number, or the private visit ID, before showing a response.
+
+**A lost connection.** The tracker and board share one React hook. Each mounted screen owns one refresh timer. A hidden tab or an offline event cancels the pending request. An active screen checks again on return. A 15-second deadline bounds each read attempt, including reading the response body. The existing backoff still handles a server waking up between attempts. During a retry, an outage or an invalid response the screen labels the last confirmed number and suppresses instructions. A 404 clears the data and stops automatic reads. The patient can retry manually.
+
+**Polling and estimates.** The desk polls every nine seconds, skips polls during a change and ignores older responses. The visible board retains ten-second polling. Patient intervals remain 10, 25, 60 or 120 seconds, with visibility and terminal-state checks. The tracker uses the API estimate in IST and flags a possible overrun at closing even when the patient is next. With a valid estimate and one to three waiting patients ahead, it suggests leaving for the clinic. This matches the repository’s default reminder threshold. The tracking contract omits custom staff reminder settings and location data. The prompt cannot predict a journey or guarantee a consultation time.
 
 **Old links and missed turns.** The tracker compares the issue date with the HTTP response date in Asia/Kolkata, using the device clock if the header is unavailable. Earlier active visits show a previous-visit message in English or Hindi without today's queue or travel advice. Completed visits keep their closing message. After a missed turn, the patient can request a status check. Regular polling resumes if staff have restored the visit.
 
@@ -68,15 +81,15 @@ For a cold visit to each route, the Chromium layout tests collect unique request
 
 | First visit | JS + CSS before | JS + CSS after | New font | Total after |
 | --- | ---: | ---: | ---: | ---: |
-| Home | 99.02 | 81.72 | 0 | 81.72 |
-| Patient | 99.02 | 86.63 | 0 | 86.63 |
-| Board | 99.02 | 85.42 | 0 | 85.42 |
-| Sign-in | 99.02 | 83.20 | 0 | 83.20 |
-| Staff desk | 99.02 | 98.84 | 36.93 | 135.78 |
-| Report | 99.02 | 90.06 | 36.93 | 127.00 |
-| Follow-ups | 99.02 | 90.68 | 36.93 | 127.61 |
+| Home | 99.02 | 81.85 | 0 | 81.85 |
+| Patient | 99.02 | 87.92 | 0 | 87.92 |
+| Board | 99.02 | 88.63 | 0 | 88.63 |
+| Sign-in | 99.02 | 83.33 | 0 | 83.33 |
+| Staff desk | 99.02 | 98.98 | 36.93 | 135.91 |
+| Report | 99.02 | 90.20 | 36.93 | 127.13 |
+| Follow-ups | 99.02 | 90.81 | 36.93 | 127.75 |
 
-The old single bundle loaded 93,763 bytes of JS plus 5,260 of CSS everywhere. The patient route dropped 12.5%. The first staff desk visit grew 37.1% including its font. The same hashed font can be reused across staff pages. The Vite build reports the QR generator separately at about 8.9 KB gzip, loaded only on handoff. For an especially bandwidth-limited deployment, system typography on staff screens is the first tradeoff to revisit.
+The old single bundle loaded 93,763 bytes of JS plus 5,260 of CSS everywhere. The patient route dropped 11.2%. The first staff desk visit grew 37.3% including its font. The same hashed font can be reused across staff pages. The Vite build reports the QR generator separately at about 8.9 KB gzip, loaded only on handoff. For an especially bandwidth-limited deployment, system typography on staff screens is the first tradeoff to revisit.
 
 ### Request cost and remaining race
 
@@ -97,12 +110,13 @@ npx playwright install chromium
 npm run test:browser -- --fully-parallel --workers=3
 ```
 
-- Clean install, lint, 43 Node tests and the Vite production build passed. All 53 Chromium tests passed using the local Chromium executable through CHROMIUM_PATH.
+- Clean install, lint, 49 Node tests and the Vite production build passed. All 66 Chromium tests passed using the local Chromium executable through CHROMIUM_PATH.
 - Eight layouts at 320, 360, 390, 480, 768, 1280, 1440, 1920 and 2560 px. All 72 checks passed without horizontal page overflow. Screenshots were reviewed at phone, tablet and desktop sizes.
-- Axe reported no violations for the selected WCAG 2.0, 2.1 and 2.2 A/AA rule tags at 390 and 1440 px across the eight layouts. The keyboard check caught a reverse-tab escape and now verifies cycling, Escape and focus restoration. No unexpected console errors in the layout checks. A 401 is expected for a signed-out session.
+- Axe reported no violations for the selected WCAG 2.0, 2.1 and 2.2 A/AA rule tags at 390 and 1440 px across the eight layouts and in the Hindi TV view at 1920 px, for 17 scans in total. The keyboard check caught a reverse-tab escape and now verifies cycling, Escape and focus restoration. No unexpected console errors in the layout checks. A 401 is expected for a signed-out session.
 - Tested sign-in, recovery unavailable, sign-out and expiry, token creation and reopening, QR generation and draft destinations, call, no-show, undo, push-back, completion, schedule failure and retry, follow-up confirmation, CSV download, delayed or failed requests, changed queues, empty and 120-patient days, tracker language and polling, stale links, anonymous lookups and TV mode.
 - Ten browser tests in the reliability suite cover pasted prefixes, extra digits, a lost receipt, two uncertain queue actions, a restored turn, earlier visits, exhausted retries and invalid write and refresh responses. The receipt review also passed at 320 px.
 - Seventeen shared-desk tests include a pair of browser contexts with independent request logs, a lost status reply, duplicate review, changed follow-ups, navigation during verification, a timeout, a conflicting server reply and a short queue.
+- Thirteen public-screen tests cover the offline and reconnect transitions, a revoked link, an incorrect visit, a stalled request, incomplete data, input correction, TV mode, closing warnings, tab visibility, Hindi lookup, a missed visit and cancelled retries. The Hindi lookup also fit at 320, 390, 768 and 1280 px.
 - Production staff actions, actual cookie issuance by Spring, message delivery, device QR scanning, physical TV legibility, Safari, real screen readers and clinical usability sessions remain unverified. Test these with clinic staff on a separate staging API and validate the Hindi copy with local readers before release.
 
 ## Public interface references
