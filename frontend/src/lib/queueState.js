@@ -148,6 +148,7 @@ export function visitUnchanged(tokens, expected) {
   if (!latest) return false
   return [
     'status',
+    'revision',
     'called_in_at',
     'completed_at',
     'follow_up_due_on',
@@ -162,6 +163,7 @@ export function sameCall(tokens, active, next) {
     current?.id === active?.id &&
     (!active || visitUnchanged(tokens, active)) &&
     !!next &&
-    waitingInOrder(tokens)[0]?.id === next.id
+    waitingInOrder(tokens)[0]?.id === next.id &&
+    visitUnchanged(tokens, next)
   )
 }

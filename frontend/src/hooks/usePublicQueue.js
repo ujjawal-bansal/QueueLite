@@ -61,7 +61,12 @@ export default function usePublicQueue(read, nextDelay, { keepSchedule = false }
           },
         })
         if (pending !== task) return
-        const updated = Number.isFinite(responseDate) ? responseDate : Date.now()
+        const observed = Date.parse(data.as_of)
+        const updated = Number.isFinite(observed)
+          ? observed
+          : Number.isFinite(responseDate)
+            ? responseDate
+            : Date.now()
         delay = nextDelay(data, updated)
         stopped = !delay
         dueAt.current = Date.now() + delay

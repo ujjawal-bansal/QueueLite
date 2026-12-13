@@ -1,5 +1,7 @@
 import { useCallback, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { ArrivalPlan, Mute } from '../components/ArrivalPlan'
+import { windowLabel } from '../lib/arrival'
+import { useLocation, useParams } from 'react-router-dom'
 import usePublicQueue from '../hooks/usePublicQueue'
 import { validTicket } from '../lib/publicQueue'
 import { getTokenStatus } from '../api/queue'
@@ -17,7 +19,13 @@ function isPrevious(data, updated) {
 // patient explicitly checks again. Distant visits keep their slower cadence.
 function nextDelay(data, updated) {
   const status = data.token.status
-  if (status === 'done' || status === 'no_show' || isPrevious(data, updated)) return 0
+  if (
+    status === 'done' ||
+    status === 'cancelled' ||
+    status === 'no_show' ||
+    isPrevious(data, updated)
+  )
+    return 0
   const patientsAhead = data.patients_ahead
   if (status === 'in_progress' || patientsAhead <= 2) {
     return 10000
@@ -36,7 +44,8 @@ function nextDelay(data, updated) {
 
 function PatientPage() {
   const { slug, tokenId } = useParams()
-  const [language, setLanguage] = useState('en')
+  const location = useLocation()
+  const [language, setLanguage] = useState(location.state?.lang === 'hi' ? 'hi' : 'en')
   const read = useCallback(
     async (options) => {
       const data = await getTokenStatus(slug, tokenId, options)
@@ -58,12 +67,19 @@ function PatientPage() {
   const other = language === 'en' ? 'hi' : 'en'
   const { clinic, token } = status || {}
   const previous = isPrevious(status, updated)
-  const waiting = !previous && token?.status === 'waiting'
+  const waiting = !previous && ['reserved', 'waiting'].includes(token?.status)
   const active = !previous && (waiting || token?.status === 'in_progress')
   const person = token?.patient_name?.trim().split(/\s+/)[0]
   const view = previous
     ? { title: t.previous, note: t.previousNote }
-    : token && patientView(status, language, formatClock(status.estimated_ready_at))
+    : waiting && status.paused_until
+      ? { title: t.pause(formatClock(status.paused_until)), note: t.pauseNote, time: t.ask }
+      : token &&
+        patientView(
+          status,
+          language,
+          windowLabel(status) || formatClock(status.estimated_ready_at),
+        )
   const stale = Boolean(loadError || (token && retrying))
   return (
     <main className="patient-page" lang={language}>
@@ -127,7 +143,7 @@ function PatientPage() {
                   </div>
                   <div>
                     <dt>{t.estimate}</dt>
-                    <dd>{view.time}</dd>
+                    <dd className="estimate-time">{view.time}</dd>
                   </div>
                 </dl>
               )}
@@ -142,6 +158,12 @@ function PatientPage() {
             {t.auto} · {t.updated(formatClock(updated))}
           </span>
         </p>
+      )}
+      {!previous && token?.status === 'reserved' && (
+        <ArrivalPlan status={status} lang={language} stale={stale} />
+      )}
+      {active && !stale && token?.notify_allowed && (
+        <Mute slug={slug} id={tokenId} lang={language} onChange={recheck} />
       )}
       <Contact clinic={clinic} call={t.call} directions={t.directions} />
     </main>

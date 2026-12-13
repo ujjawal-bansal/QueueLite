@@ -123,6 +123,9 @@ function TokenHandoff({
             SMS
           </a>
         </div>
+        <button className="link-button print-token" onClick={() => window.print()}>
+          Print token
+        </button>
         <button className="link-button" onClick={handleCopy} aria-live="polite">
           <Copy />
           {copied ? 'Link copied' : 'Copy tracking link'}

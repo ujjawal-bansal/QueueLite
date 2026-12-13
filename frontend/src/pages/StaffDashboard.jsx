@@ -1,15 +1,14 @@
+import ClinicControls from '../components/ClinicControls'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import {
   addPatient,
   callNext,
-  completeToken,
+  changeToken,
+  updatePolicy,
   getQueueToday,
   addFollowUp,
-  markNoShow,
   onRetry,
-  pushBackToken,
-  restoreToken,
 } from '../api/queue'
 import TokenHandoff from '../components/TokenHandoff'
 import {
@@ -21,7 +20,7 @@ import {
   UserRoundX,
   Undo2,
 } from 'lucide-react'
-import { activeMatches, nameKey, newMatches } from '../lib/registration'
+import { activeMatches, nameKey, newMatches, registrationId } from '../lib/registration'
 import { formatClock, formatDayDate } from '../lib/datetime'
 import StaffShell from '../components/StaffShell'
 import { Identity, Dialog, Notice, Loading } from '../components/UI'
@@ -320,6 +319,10 @@ function StaffDashboard() {
     setSuccessMessage('')
     mutationsInFlightRef.current += 1
 
+    // Preserve a key across an uncertain response. A separate, reviewed visit
+    // gets a fresh key only after staff saw the matching registration.
+    const requestId =
+      retryingRegistration && !approved?.length ? unconfirmed.requestId : registrationId()
     let latest
     try {
       latest = await verifyQueue((message) => setFormErrors({ form: message }))
@@ -332,7 +335,11 @@ function StaffDashboard() {
         setConfirmRetry(matches)
         return
       }
-      const token = await addPatient(slug, form.patientName.trim(), form.patientPhone.trim())
+      const token = await addPatient(slug, form.patientName.trim(), form.patientPhone.trim(), {
+        request_id: requestId,
+        separate: !!approved?.length,
+        notify_allowed: Boolean(form.notify),
+      })
 
       if (!mountedRef.current) {
         return
@@ -371,6 +378,7 @@ function StaffDashboard() {
         if (mayHaveSucceeded(error)) {
           setUnconfirmed({
             form,
+            requestId,
             knownIds: new Set(latest.tokens.map((token) => token.id)),
             error: error.message,
           })
@@ -387,19 +395,28 @@ function StaffDashboard() {
     }
   }
 
-  // One guarded path for consultation, undo and missed-visit changes.
-  // The endpoint remains responsible for ordering the queue and selecting
-  // the next patient. A read and a write cannot form an atomic transaction.
+  async function setPolicy(action, version) {
+    if (mutationsInFlightRef.current) return
+    mutationsInFlightRef.current++
+    setPendingTokenId('policy')
+    setActionError('')
+    try {
+      await updatePolicy(slug, action, version)
+      await verifyQueue()
+    } catch (error) {
+      if (mountedRef.current && !handleAuthLoss(error))
+        setLoadError('Check clinic availability before continuing.')
+    } finally {
+      finishMutation()
+      if (mountedRef.current) setPendingTokenId(null)
+    }
+  }
+
+  // Validate the visible selection, then send identities and revisions for
+  // the database to check again while holding the clinic write lock.
   async function changeVisit(token, action, places) {
     if (!token || loadError || isAdding || pendingTokenId || mutationsInFlightRef.current)
       return
-    const requests = {
-      call: () => callNext(slug),
-      done: () => completeToken(slug, token.id),
-      'no-show': () => markNoShow(slug, token.id),
-      restore: () => restoreToken(slug, token.id),
-      return: () => pushBackToken(slug, token.id, places),
-    }
     const optimistic = { done: 'done', 'no-show': 'no_show', restore: 'waiting' }[action]
 
     setActionError('')
@@ -422,7 +439,9 @@ function StaffDashboard() {
 
       // Wait for confirmation of a call so the desk never announces a guess.
       if (optimistic) setQueue(setTokenStatus(latest, token.id, optimistic))
-      const updated = await requests[action]()
+      const updated = await (action === 'call'
+        ? callNext(slug, token, servingToken)
+        : changeToken(slug, token, action === 'return' ? 'push-back' : action, places))
       if (!mountedRef.current) return
 
       setUndoOffer(null)
@@ -449,6 +468,13 @@ function StaffDashboard() {
         undoTimerRef.current = window.setTimeout(() => {
           if (mountedRef.current) setUndoOffer(null)
         }, 8000)
+      }
+      if (action === 'check-in' || action === 'cancel') {
+        setSuccessMessage(
+          '#' +
+            token.token_number +
+            (action === 'check-in' ? ' checked in' : ' reservation cancelled'),
+        )
       }
       if (action === 'return') {
         // A short queue can have fewer patients than the chosen delay.
@@ -597,6 +623,7 @@ function StaffDashboard() {
         <div className="desk-grid">
           <div className="desk-top">
             <Consultation
+              paused={!!queue.paused_until}
               active={servingToken}
               next={nextToken}
               onAction={changeVisit}
@@ -604,6 +631,14 @@ function StaffDashboard() {
               busy={busy || !!loadError}
             />
             {!followUpFor && undo}
+            <ClinicControls
+              queue={queue}
+              slug={slug}
+              busy={busy || !!loadError}
+              onAction={changeVisit}
+              onError={setActionError}
+              onPolicy={setPolicy}
+            />
             <a className="jump-to-list" href="#patients">
               View waiting list ({waitingTokens.length}) ↓
             </a>
@@ -618,7 +653,8 @@ function StaffDashboard() {
               form={form}
               errors={formErrors}
               inputRef={nameInputRef}
-              busy={busy}
+              busy={busy || !!queue.registration_closed}
+              messaging={queue.messaging_enabled}
               adding={isAdding}
               update={updateFormField}
               onSubmit={handleAddPatient}
