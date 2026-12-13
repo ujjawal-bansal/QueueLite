@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { localPhone, newMatches } from '../src/lib/registration.js'
+import { localPhone, newMatches, activeMatches } from '../src/lib/registration.js'
 
 test('registration accepts local and prefixed numbers without losing digits', () => {
   const phone = '8000000000'
@@ -39,4 +39,19 @@ test('receipt recovery excludes existing visits and other people using a family 
   const attempt = { form, knownIds: new Set(['old']) }
   assert.deepEqual(newMatches(items, attempt), [items[1]])
   assert.deepEqual(newMatches(items, null), [])
+})
+
+test('a duplicate check matches only active visits with the same name and number', () => {
+  const form = { patientName: '  Sample   visitor ', patientPhone: '8000000000' }
+  const base = { patient_name: 'SAMPLE VISITOR', patient_phone: form.patientPhone }
+  const rows = ['waiting', 'done', 'no_show', 'in_progress'].map((status) => ({
+    ...base,
+    status,
+  }))
+  rows.push(
+    { ...base, status: 'waiting', patient_name: 'Family member' },
+    { ...base, status: 'waiting', patient_phone: '8000000001' },
+  )
+  assert.deepEqual(activeMatches(rows, form), [rows[0], rows[3]])
+  assert.deepEqual(activeMatches(rows, { ...form, patientName: '' }), [])
 })

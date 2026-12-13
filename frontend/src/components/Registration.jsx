@@ -8,8 +8,7 @@ function ReceiptWarning({ recovery, onReview, onClear }) {
       {recovered ? (
         <>
           <p role="status">
-            A new token matches this name and number. Confirm it with the patient before
-            sharing.
+            A token matches this name and number. Confirm it with the patient before sharing.
           </p>
           {recovered.status === 'waiting' ? (
             <button
@@ -26,7 +25,7 @@ function ReceiptWarning({ recovery, onReview, onClear }) {
       ) : (
         <p role="alert">
           {multiple
-            ? 'Multiple new tokens match. Check today’s report.'
+            ? 'Multiple tokens match. Check today’s report.'
             : error + ' A token may already exist. Check the queue before trying again.'}
         </p>
       )}

@@ -530,3 +530,9 @@
 .receipt-warning p {
   color: #703d00;
 }
+
+.duplicate-options {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+}

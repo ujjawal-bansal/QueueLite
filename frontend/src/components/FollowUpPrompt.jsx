@@ -17,7 +17,11 @@ function FollowUpPrompt({ token, isSaving, error, onSave, onSkip }) {
   const [note, setNote] = useState('')
 
   const chosen = days ?? (customDays ? Number(customDays) : null)
-  const canSave = Number.isInteger(chosen) && chosen >= 1 && chosen <= 365
+  const canSave =
+    (days !== null || /^\d{1,3}$/.test(customDays)) &&
+    Number.isInteger(chosen) &&
+    chosen >= 1 &&
+    chosen <= 365
 
   return (
     <section className="follow-up-prompt">
@@ -41,6 +45,7 @@ function FollowUpPrompt({ token, isSaving, error, onSave, onSkip }) {
               days === value ? 'push-back-choice push-back-choice-active' : 'push-back-choice'
             }
             aria-pressed={days === value}
+            disabled={isSaving}
             onClick={() => {
               setDays(value)
               setCustomDays('')
@@ -56,8 +61,11 @@ function FollowUpPrompt({ token, isSaving, error, onSave, onSkip }) {
           value={customDays}
           placeholder="Days"
           aria-label="Other number of days"
+          aria-invalid={Boolean(customDays && !canSave)}
+          aria-describedby={customDays && !canSave ? 'interval-error' : undefined}
+          readOnly={isSaving}
           onChange={(event) => {
-            setCustomDays(event.target.value.replace(/\D/g, '').slice(0, 3))
+            setCustomDays(event.target.value)
             setDays(null)
           }}
         />
@@ -68,6 +76,7 @@ function FollowUpPrompt({ token, isSaving, error, onSave, onSkip }) {
         <input
           type="text"
           value={note}
+          readOnly={isSaving}
           maxLength={500}
           placeholder="e.g. bring old glasses, check pressure"
           onChange={(event) => setNote(event.target.value)}
@@ -75,9 +84,12 @@ function FollowUpPrompt({ token, isSaving, error, onSave, onSkip }) {
       </label>
 
       {customDays && !canSave && (
-        <p role="alert" className="form-error">
-          Choose 1 to 365 days
+        <p role="alert" className="form-error" id="interval-error">
+          Choose 1 to 365 whole days
         </p>
+      )}
+      {canSave && chosen > 30 && (
+        <p role="status">This visit will appear in Follow-ups 30 days before it is due.</p>
       )}
       {error ? (
         <p role="alert" className="form-error">

@@ -21,16 +21,23 @@ import {
   UserRoundX,
   Undo2,
 } from 'lucide-react'
-import { newMatches } from '../lib/registration'
-import { formatClock } from '../lib/datetime'
+import { activeMatches, nameKey, newMatches } from '../lib/registration'
+import { formatClock, formatDayDate } from '../lib/datetime'
 import StaffShell from '../components/StaffShell'
-import { Identity, Dialog, Notice, Loading, Confirm } from '../components/UI'
+import { Identity, Dialog, Notice, Loading } from '../components/UI'
 import Registration from '../components/Registration'
 import Consultation from '../components/Consultation'
 import PatientList from '../components/PatientList'
 import '../styles/desk.css'
 import FollowUpPrompt from '../components/FollowUpPrompt'
-import { addTokenToQueue, setTokenStatus, updateToken, waitingInOrder } from '../lib/queueState'
+import {
+  addTokenToQueue,
+  sameCall,
+  setTokenStatus,
+  updateToken,
+  visitUnchanged,
+  waitingInOrder,
+} from '../lib/queueState'
 
 const POLL_INTERVAL_MS = 9000
 
@@ -104,7 +111,7 @@ function StaffDashboard() {
   const [form, setForm] = useState({ patientName: '', patientPhone: '' })
   const [formErrors, setFormErrors] = useState({})
   const [unconfirmed, setUnconfirmed] = useState(null)
-  const [confirmRetry, setConfirmRetry] = useState(false)
+  const [confirmRetry, setConfirmRetry] = useState(null)
   const [isAdding, setIsAdding] = useState(false)
   const [successMessage, setSuccessMessage] = useState('')
   const [actionError, setActionError] = useState('')
@@ -132,7 +139,7 @@ function StaffDashboard() {
 
   const loadQueue = useCallback(
     async ({ silent = false } = {}) => {
-      if (polling.current) return
+      if (polling.current || mutationsInFlightRef.current) return
       polling.current = true
       if (!silent) {
         setIsLoading(true)
@@ -240,14 +247,37 @@ function StaffDashboard() {
   const autoReminders = Boolean(queue?.auto_reminders)
   const nextToken = waitingTokens[0]
 
-  // Restrict recovery to the last ambiguous submission in this tab. No
-  // patient details are persisted, and the regular poll supplies the matches.
+  // For a lost reply, show only newly issued matches. Otherwise flag
+  // matching active visits, including those created on another desk.
   const retryingRegistration =
     unconfirmed &&
     unconfirmed.form.patientPhone === form.patientPhone &&
-    unconfirmed.form.patientName.trim().toLowerCase() === form.patientName.trim().toLowerCase()
-  const candidates = newMatches(queue?.tokens || [], retryingRegistration ? unconfirmed : null)
+    nameKey(unconfirmed.form.patientName) === nameKey(form.patientName)
+  const candidates = retryingRegistration
+    ? newMatches(queue?.tokens || [], unconfirmed)
+    : activeMatches(queue?.tokens || [], form)
   const recovered = candidates.length === 1 ? candidates[0] : null
+
+  async function verifyQueue(reportFailure = setLoadError) {
+    try {
+      const latest = await getQueueToday(slug, { verify: true })
+      if (!mountedRef.current) return null
+      setQueue(latest)
+      setLoadError('')
+      if (document.visibilityState === 'hidden') {
+        reportFailure(
+          'The desk was hidden. No change was sent. Review the queue and try again.',
+        )
+        return null
+      }
+      return latest
+    } catch (error) {
+      if (mountedRef.current && !handleAuthLoss(error)) {
+        reportFailure('Could not verify the queue. No change was sent. Please try again.')
+      }
+      return null
+    }
+  }
 
   function clearRegistration() {
     setUnconfirmed(null)
@@ -264,7 +294,7 @@ function StaffDashboard() {
   function handleAddPatient(event) {
     event.preventDefault()
 
-    if (isAdding || pendingTokenId) return
+    if (isAdding || pendingTokenId || mutationsInFlightRef.current) return
     const errors = validateForm(form)
     setFormErrors(errors)
 
@@ -275,22 +305,33 @@ function StaffDashboard() {
       return
     }
 
-    if (retryingRegistration) {
-      setConfirmRetry(true)
+    if (retryingRegistration || candidates.length) {
+      setConfirmRetry(candidates)
       return
     }
     submitRegistration()
   }
 
-  async function submitRegistration() {
-    setConfirmRetry(false)
-    if (isAdding || pendingTokenId) return
+  async function submitRegistration(approved = null) {
+    setConfirmRetry(null)
+    if (isAdding || pendingTokenId || mutationsInFlightRef.current) return
     setIsAdding(true)
     setActionError('')
     setSuccessMessage('')
     mutationsInFlightRef.current += 1
 
+    let latest
     try {
+      latest = await verifyQueue((message) => setFormErrors({ form: message }))
+      if (!latest) return
+      const matches = retryingRegistration
+        ? newMatches(latest.tokens, unconfirmed)
+        : activeMatches(latest.tokens, form)
+      // Confirmation applies only to the matches actually shown to staff.
+      if (matches.some((item) => !approved?.some((previous) => previous.id === item.id))) {
+        setConfirmRetry(matches)
+        return
+      }
       const token = await addPatient(slug, form.patientName.trim(), form.patientPhone.trim())
 
       if (!mountedRef.current) {
@@ -330,7 +371,7 @@ function StaffDashboard() {
         if (mayHaveSucceeded(error)) {
           setUnconfirmed({
             form,
-            knownIds: new Set(queue.tokens.map((token) => token.id)),
+            knownIds: new Set(latest.tokens.map((token) => token.id)),
             error: error.message,
           })
         } else {
@@ -346,189 +387,125 @@ function StaffDashboard() {
     }
   }
 
-  function reportActionFailure(error) {
-    if (handleAuthLoss(error)) return
-    if (mayHaveSucceeded(error)) {
-      setLoadError('The last action may have succeeded. Refresh the queue before acting again.')
-    } else {
-      setActionError(error.message)
-    }
-  }
-
-  async function handleTokenAction(token, action) {
-    // A second tap while the first is still in flight would fire the action
-    // twice; on Call In that means closing out the wrong patient.
-    if (loadError || isAdding || pendingTokenId) {
+  // One guarded path for consultation, undo and missed-visit changes.
+  // The endpoint remains responsible for ordering the queue and selecting
+  // the next patient. A read and a write cannot form an atomic transaction.
+  async function changeVisit(token, action, places) {
+    if (!token || loadError || isAdding || pendingTokenId || mutationsInFlightRef.current)
       return
+    const requests = {
+      call: () => callNext(slug),
+      done: () => completeToken(slug, token.id),
+      'no-show': () => markNoShow(slug, token.id),
+      restore: () => restoreToken(slug, token.id),
+      return: () => pushBackToken(slug, token.id, places),
     }
-
-    const previousQueue = queue
-    const optimisticStatusByAction = {
-      done: 'done',
-      'no-show': 'no_show',
-      restore: 'waiting',
-    }
-    const requestByAction = {
-      done: completeToken,
-      'no-show': markNoShow,
-      restore: restoreToken,
-    }
-    const optimisticStatus = optimisticStatusByAction[action]
-    const request = requestByAction[action]
+    const optimistic = { done: 'done', 'no-show': 'no_show', restore: 'waiting' }[action]
 
     setActionError('')
+    setSuccessMessage('')
     setPendingTokenId(token.id)
     mutationsInFlightRef.current += 1
-    setQueue((currentQueue) => setTokenStatus(currentQueue, token.id, optimisticStatus))
-
+    let latest
     try {
-      const updatedToken = await request(slug, token.id)
+      latest = await verifyQueue()
+      if (!latest) return
+      const valid =
+        action === 'call'
+          ? sameCall(latest.tokens, servingToken, token)
+          : visitUnchanged(latest.tokens, token)
+      if (!valid) {
+        setUndoOffer(null)
+        setActionError('Queue changed. Review the updated list. No change was sent.')
+        return
+      }
 
-      if (mountedRef.current) {
-        setQueue((currentQueue) => updateToken(currentQueue, updatedToken))
+      // Wait for confirmation of a call so the desk never announces a guess.
+      if (optimistic) setQueue(setTokenStatus(latest, token.id, optimistic))
+      const updated = await requests[action]()
+      if (!mountedRef.current) return
 
-        if (action === 'done') {
-          setFollowUpFor(updatedToken)
-        }
-
-        if (action === 'no-show' || action === 'done') {
-          setUndoOffer({ token: updatedToken, action })
-          window.clearTimeout(undoTimerRef.current)
-          undoTimerRef.current = window.setTimeout(() => {
-            if (mountedRef.current) {
-              setUndoOffer(null)
-            }
-          }, 8000)
+      setUndoOffer(null)
+      if (updated.id !== token.id) {
+        // Another desk may still act between our read and the server's
+        // decision. Identify the actual call and require a new snapshot.
+        if (action === 'call' && updated.status === 'in_progress') {
+          setQueue(updateToken(latest, updated))
+          setLoadError(
+            `The clinic called #${updated.token_number} instead of #${token.token_number}. Refresh to check the order.`,
+          )
         } else {
-          setUndoOffer(null)
+          setQueue(latest)
+          setLoadError('The clinic returned a different token. Refresh before continuing.')
         }
+        return
       }
-    } catch (error) {
-      if (mountedRef.current) {
-        setQueue(previousQueue)
-
-        reportActionFailure(error)
+      const confirmed = updateToken(latest, updated)
+      setQueue(confirmed)
+      if (action === 'done') setFollowUpFor(updated)
+      if (action === 'no-show' || action === 'done') {
+        setUndoOffer({ token: updated, action })
+        window.clearTimeout(undoTimerRef.current)
+        undoTimerRef.current = window.setTimeout(() => {
+          if (mountedRef.current) setUndoOffer(null)
+        }, 8000)
       }
-    } finally {
-      finishMutation()
-
-      if (mountedRef.current) {
-        setPendingTokenId(null)
-      }
-    }
-  }
-
-  /**
-   * Calls in whoever the server says is at the front.
-   *
-   * Deliberately not "call in waitingTokens[0]": with the desk open on a phone
-   * and a tablet at once, this screen's idea of the front can be nine seconds
-   * stale, and calling in an already-seen patient skips a real one.
-   */
-  async function handleCallNext() {
-    if (loadError || isAdding || pendingTokenId || !nextToken) {
-      return
-    }
-
-    const previousQueue = queue
-
-    setActionError('')
-    setPendingTokenId(nextToken.id)
-    mutationsInFlightRef.current += 1
-    setQueue((currentQueue) => setTokenStatus(currentQueue, nextToken.id, 'in_progress'))
-
-    try {
-      const updatedToken = await callNext(slug)
-
-      if (mountedRef.current) {
-        // Reconcile from before the guess: if the server called in someone
-        // else, applying its answer on top of the optimistic change would
-        // leave two patients marked as being seen.
-        setQueue(updateToken(previousQueue, updatedToken))
-        setUndoOffer(null)
-      }
-    } catch (error) {
-      if (mountedRef.current) {
-        setQueue(previousQueue)
-
-        reportActionFailure(error)
-      }
-    } finally {
-      finishMutation()
-
-      if (mountedRef.current) {
-        setPendingTokenId(null)
-      }
-    }
-  }
-
-  /**
-   * Puts a patient who missed their turn back into the queue, a few places down.
-   *
-   * The case this exists for: called, did not appear, marked a no-show, and
-   * then walks in twenty minutes later. Restoring them plainly would land them
-   * at the *front*, because their token number is the lowest one still waiting,
-   * ahead of everybody who has been sitting there the whole time.
-   */
-  async function handlePushBack(token, places) {
-    if (loadError || isAdding || pendingTokenId) {
-      return
-    }
-
-    const previousQueue = queue
-
-    setActionError('')
-    setPendingTokenId(token.id)
-    mutationsInFlightRef.current += 1
-
-    try {
-      const updatedToken = await pushBackToken(slug, token.id, places)
-
-      if (mountedRef.current) {
-        // Reconcile from before the action: a push-back reorders the queue, and
-        // only the server knows where the patient landed.
-        setQueue(updateToken(previousQueue, updatedToken))
-        setUndoOffer(null)
-        setSuccessMessage(
-          `#${updatedToken.token_number} moved back ${places} ${
-            places === 1 ? 'patient' : 'patients'
-          }`,
+      if (action === 'return') {
+        // A short queue can have fewer patients than the chosen delay.
+        const ahead = waitingInOrder(confirmed.tokens).findIndex(
+          (item) => item.id === updated.id,
         )
+        const position =
+          ahead > 0 ? `${ahead} ${ahead === 1 ? 'patient' : 'patients'} ahead` : 'Next in line'
+        setSuccessMessage(`#${updated.token_number} back in queue · ${position}`)
         window.clearTimeout(successTimerRef.current)
         successTimerRef.current = window.setTimeout(() => {
-          if (mountedRef.current) {
-            setSuccessMessage('')
-          }
+          if (mountedRef.current) setSuccessMessage('')
         }, 3000)
       }
     } catch (error) {
-      if (mountedRef.current) {
-        setQueue(previousQueue)
-
-        reportActionFailure(error)
+      if (!mountedRef.current || handleAuthLoss(error)) return
+      if (latest) setQueue(latest)
+      if (mayHaveSucceeded(error)) {
+        setLoadError(
+          'The last action may have succeeded. Refresh the queue before acting again.',
+        )
+      } else if (error.status === 409 || error.status === 404) {
+        setLoadError('The queue changed during this action. Refresh before continuing.')
+      } else {
+        setActionError(error.message)
       }
     } finally {
       finishMutation()
-
-      if (mountedRef.current) {
-        setPendingTokenId(null)
-      }
+      if (mountedRef.current) setPendingTokenId(null)
     }
   }
 
   async function handleSaveFollowUp(token, days, note) {
+    if (isSavingFollowUp || mutationsInFlightRef.current) return
+    mutationsInFlightRef.current += 1
     setIsSavingFollowUp(true)
     setFollowUpError('')
 
     try {
-      await addFollowUp(slug, token.id, days, note)
+      const latest = await verifyQueue(setFollowUpError)
+      if (!latest) return
+      if (!visitUnchanged(latest.tokens, token)) {
+        setFollowUpError('This visit or follow-up changed. Check the record before scheduling.')
+        setUndoOffer(null)
+        return
+      }
+      const result = await addFollowUp(slug, token.id, days, note)
+      const due = formatDayDate(result?.due_on, { year: 'numeric' })
 
       if (mountedRef.current) {
         setUndoOffer(null)
         setFollowUpFor(null)
         setFollowUpError('')
         setSuccessMessage(
-          `#${token.token_number} to return in ${days} ${days === 1 ? 'day' : 'days'}`,
+          due
+            ? `#${token.token_number} follow-up scheduled for ${due}`
+            : `#${token.token_number} to return in ${days} ${days === 1 ? 'day' : 'days'}`,
         )
         window.clearTimeout(successTimerRef.current)
         successTimerRef.current = window.setTimeout(() => {
@@ -544,6 +521,7 @@ function StaffDashboard() {
         setFollowUpError(error.message)
       }
     } finally {
+      finishMutation()
       if (mountedRef.current) {
         setIsSavingFollowUp(false)
       }
@@ -561,7 +539,7 @@ function StaffDashboard() {
     setFollowUpFor(null)
     setFollowUpError('')
     setUndoOffer(null)
-    await handleTokenAction(token, 'restore')
+    await changeVisit(token, 'restore')
   }
 
   const busy = Boolean(pendingTokenId) || isAdding
@@ -621,8 +599,8 @@ function StaffDashboard() {
             <Consultation
               active={servingToken}
               next={nextToken}
-              onAction={handleTokenAction}
-              onCall={handleCallNext}
+              onAction={changeVisit}
+              onCall={() => changeVisit(nextToken, 'call')}
               busy={busy || !!loadError}
             />
             {!followUpFor && undo}
@@ -645,8 +623,8 @@ function StaffDashboard() {
               update={updateFormField}
               onSubmit={handleAddPatient}
               recovery={
-                retryingRegistration
-                  ? { error: unconfirmed.error, recovered, multiple: candidates.length > 1 }
+                retryingRegistration || candidates.length
+                  ? { error: unconfirmed?.error, recovered, multiple: candidates.length > 1 }
                   : null
               }
               onReview={setIssuedToken}
@@ -704,23 +682,46 @@ function StaffDashboard() {
             waiting={waitingTokens}
             missed={noShowTokens}
             onShare={setIssuedToken}
-            onReturn={handlePushBack}
+            onReturn={(token, places) => changeVisit(token, 'return', places)}
             busy={busy || !!loadError}
           />
         </div>
       )}
       {confirmRetry && (
-        <Confirm
-          title="Issue another token?"
-          action="Issue another token"
-          onCancel={() => setConfirmRetry(false)}
-          onConfirm={submitRegistration}
-        >
-          {recovered
-            ? 'Token #' + recovered.token_number + ' has the same name and number. '
-            : 'The last request may have succeeded. '}
-          Only continue if you have checked the queue and need a separate token.
-        </Confirm>
+        <Dialog title="Issue another token?" onClose={() => setConfirmRetry(null)}>
+          <p>
+            {confirmRetry.length === 1
+              ? 'Token #' +
+                confirmRetry[0].token_number +
+                ' has the same name and mobile number. '
+              : confirmRetry.length > 1
+                ? 'Several tokens match this name and mobile number. '
+                : 'The last request may have succeeded. '}
+            Issue another token only for a separate visit.
+          </p>
+          <div className="duplicate-options">
+            {confirmRetry.length === 1 &&
+            recovered?.id === confirmRetry[0].id &&
+            recovered.status === 'waiting' ? (
+              <button
+                className="primary-button"
+                onClick={() => {
+                  setConfirmRetry(null)
+                  setIssuedToken(recovered)
+                }}
+              >
+                Review token #{recovered.token_number}
+              </button>
+            ) : (
+              <button className="primary-button" onClick={() => setConfirmRetry(null)}>
+                Go back
+              </button>
+            )}
+            <button onClick={() => submitRegistration(confirmRetry)}>
+              Issue another token
+            </button>
+          </div>
+        </Dialog>
       )}
       {issuedToken && (
         <TokenHandoff

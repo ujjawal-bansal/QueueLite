@@ -5,10 +5,23 @@ export function localPhone(value) {
   return compact.replace(/^(?:\+91|0091|91|0(?!0))(?=\d{10}$)/, '')
 }
 
-export function samePatient(token, form) {
+export function nameKey(value) {
+  return (value || '').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+export function activeMatches(tokens, form) {
+  if (form.patientPhone.length !== 10 || !form.patientName.trim()) return []
+  return tokens.filter(
+    (token) =>
+      (token.status === 'waiting' || token.status === 'in_progress') &&
+      samePatient(token, form),
+  )
+}
+
+function samePatient(token, form) {
   return (
     token.patient_phone === form.patientPhone &&
-    token.patient_name.trim().toLowerCase() === form.patientName.trim().toLowerCase()
+    nameKey(token.patient_name) === nameKey(form.patientName)
   )
 }
 
