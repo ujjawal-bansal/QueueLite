@@ -293,3 +293,15 @@
     width: 54%;
   }
 }
+.arrival-report {
+  padding: var(--pad);
+  margin-block: var(--gap);
+}
+.arrival-report h2 {
+  font-size: 1.2rem;
+}
+.arrival-report > p {
+  font-size: 0.93rem;
+  color: var(--muted);
+  margin-top: 10px;
+}

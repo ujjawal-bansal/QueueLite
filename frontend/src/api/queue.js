@@ -189,12 +189,13 @@ async function writeToken(path, options) {
   return token
 }
 
-export function addPatient(slug, patientName, patientPhone) {
+export function addPatient(slug, patientName, patientPhone, options) {
   return writeToken(`/api/clinics/${slug}/tokens`, {
     method: 'POST',
     body: JSON.stringify({
       patient_name: patientName,
       patient_phone: patientPhone,
+      ...options,
     }),
   })
 }
@@ -202,35 +203,42 @@ export function addPatient(slug, patientName, patientPhone) {
 // Calls in whoever is at the front. The desk has no per-patient call button:
 // patients are seen in queue order, so there is one control, not one per row.
 // Not retried: it is a POST, and a repeat would call in two patients.
-export function callNext(slug) {
-  return writeToken(`/api/clinics/${slug}/call-next`, { method: 'POST' })
-}
-
-// Puts a patient back in the queue with `places` more patients ahead of them,
-// counted from where they stand now.
-export function pushBackToken(slug, tokenId, places) {
-  return writeToken(`/api/clinics/${slug}/tokens/${tokenId}/push-back`, {
-    method: 'PATCH',
-    body: JSON.stringify({ places }),
+export function callNext(slug, next, active) {
+  return writeToken(`/api/clinics/${slug}/call-next`, {
+    method: 'POST',
+    body: JSON.stringify({
+      expected_next: next.id,
+      expected_current: active?.id ?? null,
+      revision: next.revision,
+      current_revision: active?.revision,
+    }),
   })
 }
 
-export function completeToken(slug, tokenId) {
-  return writeToken(`/api/clinics/${slug}/tokens/${tokenId}/done`, {
+export function changeToken(slug, token, action, places) {
+  return writeToken(`/api/clinics/${slug}/tokens/${token.id}/${action}`, {
     method: 'PATCH',
+    body: JSON.stringify({ revision: token.revision, places }),
   })
 }
 
-export function restoreToken(slug, tokenId) {
-  return writeToken(`/api/clinics/${slug}/tokens/${tokenId}/restore`, {
-    method: 'PATCH',
+export function invitePatient(slug) {
+  return request(`/api/clinics/${slug}/invitations`, { method: 'POST' })
+}
+
+export function updatePolicy(slug, action, version) {
+  return request(`/api/clinics/${slug}/availability`, {
+    method: 'POST',
+    body: JSON.stringify({ action, policy_version: version }),
   })
 }
 
-export function markNoShow(slug, tokenId) {
-  return writeToken(`/api/clinics/${slug}/tokens/${tokenId}/no-show`, {
-    method: 'PATCH',
-  })
+export function registerRemotely(slug, details) {
+  return request(`/api/clinics/${slug}/join`, { method: 'POST', body: JSON.stringify(details) })
+}
+
+export function muteMessages(slug, id) {
+  return request(`/api/clinics/${slug}/tokens/${id}/mute`, { method: 'POST' })
 }
 
 // Public waiting-room board. `tokenNumber` optionally asks "where is number 47",

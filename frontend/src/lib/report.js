@@ -12,6 +12,8 @@ import { formatClock } from './datetime.js'
 export { formatClock }
 
 const STATUS_LABELS = {
+  reserved: 'Awaiting arrival',
+  cancelled: 'Cancelled',
   waiting: 'Waiting',
   in_progress: 'Being seen',
   done: 'Seen',
@@ -29,13 +31,12 @@ export function statusLabel(status) {
  * printing a number there would read as though they had been kept waiting.
  */
 export function waitedMinutes(token) {
-  if (!token.called_in_at || !token.created_at) {
+  const arrived = token.checked_in_at || (!token.remote && token.created_at)
+  if (!token.called_in_at || !arrived) {
     return null
   }
 
-  const minutes = Math.round(
-    (new Date(token.called_in_at) - new Date(token.created_at)) / 60000
-  )
+  const minutes = Math.round((new Date(token.called_in_at) - new Date(arrived)) / 60000)
 
   return minutes >= 0 ? minutes : null
 }
@@ -66,7 +67,10 @@ export function consultMinutes(token) {
  * were handed a token to the moment they walked out.
  */
 export function timeInClinicMinutes(token) {
-  return minutesBetween(token.created_at, token.completed_at)
+  return minutesBetween(
+    token.checked_in_at || (!token.remote && token.created_at),
+    token.completed_at,
+  )
 }
 
 export function formatMinutes(minutes) {
@@ -103,8 +107,8 @@ const median = (values) => {
 export function summariseDay(tokens = []) {
   const seen = tokens.filter((token) => token.status === 'done')
   const noShow = tokens.filter((token) => token.status === 'no_show')
-  const open = tokens.filter(
-    (token) => token.status === 'waiting' || token.status === 'in_progress'
+  const open = tokens.filter((token) =>
+    ['waiting', 'in_progress', 'reserved'].includes(token.status),
   )
 
   const waits = tokens.map(waitedMinutes).filter((value) => value !== null)
@@ -161,6 +165,9 @@ export function toCsv(tokens = []) {
     'Waited (min)',
     'With doctor (min)',
     'In clinic (min)',
+    'Source',
+    'Checked in',
+    'Before check-in (min)',
   ]
 
   const rows = [...tokens]
@@ -176,11 +183,12 @@ export function toCsv(tokens = []) {
       waitedMinutes(token) ?? '',
       consultMinutes(token) ?? '',
       timeInClinicMinutes(token) ?? '',
+      token.remote ? 'Remote' : token.checked_in_at ? 'Desk' : 'Unrecorded',
+      formatClock(token.checked_in_at),
+      token.remote ? (minutesBetween(token.created_at, token.checked_in_at) ?? '') : '',
     ])
 
-  return [header, ...rows]
-    .map((row) => row.map(escapeCell).join(','))
-    .join('\n')
+  return [header, ...rows].map((row) => row.map(escapeCell).join(',')).join('\n')
 }
 
 export function csvFilename(slug, date = new Date()) {
@@ -192,4 +200,28 @@ export function csvFilename(slug, date = new Date()) {
   }).format(date)
 
   return `${slug}-${stamp}.csv`
+}
+
+// Use only explicit arrivals for the on-site comparison. Historical records
+// without check-in remain in the existing day report, outside this cohort.
+export function arrivalMetrics(tokens) {
+  const remote = tokens.filter((t) => t.remote)
+  const before = remote
+    .map((t) => minutesBetween(t.created_at, t.checked_in_at))
+    .filter((n) => n !== null)
+  const onSite = tokens
+    .filter((t) => ['done', 'in_progress'].includes(t.status))
+    .map((t) => minutesBetween(t.checked_in_at, t.called_in_at))
+    .filter((n) => n !== null)
+    .sort((a, b) => a - b)
+  return {
+    remote: remote.length,
+    pending: remote.filter((t) => t.status === 'reserved').length,
+    cancelled: remote.filter((t) => t.status === 'cancelled').length,
+    arrived: before.length,
+    virtual: median(before),
+    measured: onSite.length,
+    p90: onSite[Math.ceil(onSite.length * 0.9) - 1] ?? null,
+    median: median(onSite),
+  }
 }

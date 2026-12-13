@@ -536,3 +536,102 @@
   gap: 10px;
   margin-top: 20px;
 }
+
+.clinic-controls,
+.arrival-list,
+.invite-content,
+.arrival-list > div {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.clinic-controls {
+  padding: 16px var(--pad);
+}
+.clinic-controls p,
+.arrival-list span {
+  font-size: 0.94rem;
+  color: var(--muted);
+}
+.clinic-controls p svg {
+  vertical-align: middle;
+}
+.control-buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.control-buttons button {
+  font-size: 0.92rem;
+  flex: 1 1 auto;
+  padding-inline: 10px;
+}
+.arrival-list {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.arrival-list > div {
+  background: #edf7f4;
+  padding: 12px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.arrival-list h2 {
+  font-size: 1.1rem;
+}
+.invite-content img {
+  justify-self: center;
+  max-width: 100%;
+  height: auto;
+}
+.invite-content label {
+  min-width: 0;
+}
+.registration .message-consent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 500;
+  font-size: 0.93rem;
+}
+.registration .message-consent input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  accent-color: var(--teal);
+}
+@media print {
+  body:has(.token-handoff) * {
+    visibility: hidden;
+  }
+  body:has(.token-handoff) dialog {
+    position: absolute;
+    top: 0;
+    left: 0;
+    margin: 0;
+    max-height: none;
+    overflow: visible;
+    box-shadow: none;
+  }
+  body:has(.token-handoff) dialog::backdrop {
+    background: white;
+  }
+  body:has(.token-handoff) dialog h2,
+  body:has(.token-handoff) .token-handoff img,
+  body:has(.token-handoff) .token-handoff > p:first-of-type {
+    visibility: visible;
+  }
+  .token-handoff button,
+  .token-handoff .contact-links {
+    display: none;
+  }
+}
+.clinic-controls {
+  margin-top: 12px;
+}
+.arrival-list {
+  max-height: 385px;
+  overflow-y: auto;
+  padding: 12px 5px 5px;
+}

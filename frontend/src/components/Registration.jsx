@@ -42,6 +42,7 @@ export default function Registration({
   inputRef,
   busy,
   adding,
+  messaging,
   update,
   onSubmit,
   recovery,
@@ -98,6 +99,17 @@ export default function Registration({
             </small>
           )}
         </label>
+        {messaging && (
+          <label className="message-consent">
+            <input
+              type="checkbox"
+              checked={!!form.notify}
+              disabled={adding}
+              onChange={(e) => update('notify', e.target.checked)}
+            />
+            Patient agrees to WhatsApp queue updates
+          </label>
+        )}
         {errors.form && (
           <p className="form-error" role="alert">
             {errors.form}

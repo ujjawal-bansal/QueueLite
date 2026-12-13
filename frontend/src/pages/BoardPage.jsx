@@ -14,6 +14,8 @@ const nextDelay = () => 10000
 function LookupResult({ lookup, t }) {
   if (!lookup) return <p role="status">{t.checking}</p>
   if (!lookup.found) return <p role="status">{t.unknown(lookup.token_number)}</p>
+  if (lookup.paused_until && lookup.status === 'waiting')
+    return <p role="status">{t.pause(formatClock(lookup.paused_until))}</p>
   const ahead = lookup.patients_ahead
   const time = formatClock(lookup.estimated_ready_at)
   return (
@@ -148,7 +150,13 @@ export default function BoardPage() {
       )}
       <div className="board-stage">
         <section className="board-now" aria-live="polite">
-          <h2>{stale ? t.last : t.now}</h2>
+          <h2>
+            {stale
+              ? t.last
+              : board?.paused_until
+                ? t.pause(formatClock(board.paused_until))
+                : t.now}
+          </h2>
           <strong className="board-figure" data-digits={String(current || '').length}>
             {current ? `#${current}` : '—'}
           </strong>
@@ -157,14 +165,17 @@ export default function BoardPage() {
               ? t.wait
               : !board
                 ? t.loading
-                : current
-                  ? t.called
-                  : board.waiting_count
-                    ? t.between
-                    : t.empty}
+                : board.paused_until
+                  ? t.wait
+                  : current
+                    ? t.called
+                    : board.waiting_count
+                      ? t.between
+                      : t.empty}
           </p>
         </section>
         <section className="board-info">
+          {!stale && board?.registration_closed && <p role="status">{t.closed}</p>}
           <h2>
             <Clock3 />
             {t.recent}

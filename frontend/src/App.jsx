@@ -8,6 +8,7 @@ const RequireStaff = lazy(() => import('./components/RequireStaff'))
 const StaffDashboard = lazy(() => import('./pages/StaffDashboard'))
 const ReportPage = lazy(() => import('./pages/ReportPage'))
 const FollowUpsPage = lazy(() => import('./pages/FollowUpsPage'))
+const JoinPage = lazy(() => import('./pages/JoinPage'))
 const PatientPage = lazy(() => import('./pages/PatientPage'))
 const BoardPage = lazy(() => import('./pages/BoardPage'))
 
@@ -50,6 +51,7 @@ function Pages() {
             </RequireStaff>
           }
         />
+        <Route path="/join/:slug" element={<JoinPage />} />
         <Route path="/q/:slug/:tokenId" element={<PatientPage />} />
         <Route path="/board/:slug" element={<BoardPage />} />
         <Route path="*" element={<NotFoundPage />} />
