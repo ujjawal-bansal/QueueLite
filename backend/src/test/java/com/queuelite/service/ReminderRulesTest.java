@@ -14,7 +14,7 @@ class ReminderRulesTest {
     static Token token(int number, String status, boolean turnSent, boolean headsUpSent) {
         OffsetDateTime sent = OffsetDateTime.parse("2026-08-28T05:00:00Z");
         return new Token(UUID.randomUUID(), UUID.randomUUID(), number, "P" + number, "9800000000", status,
-                sent, null, null, null, null, null, null, null, headsUpSent ? sent : null, turnSent ? sent : null);
+                sent, null, null, null, null, null, null, null, headsUpSent ? sent : null, turnSent ? sent : null, 0, false, null, true);
     }
 
     static List<String> describe(List<ReminderService.Due> due) {

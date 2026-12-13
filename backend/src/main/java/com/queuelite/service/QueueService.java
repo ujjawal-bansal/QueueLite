@@ -54,6 +54,7 @@ public class QueueService {
         final CompletableFuture<List<Token>> future = new CompletableFuture<>();
         volatile boolean pending = true;
         volatile long fetchedAt;
+        LocalDate day;
     }
 
     private record CachedHistory(QueueRules.History value, long fetchedAt) {}
@@ -83,6 +84,7 @@ public class QueueService {
      * called or messaged, where acting on a stale front skips a real patient.
      */
     public List<Token> todayTokens(UUID clinicId, boolean fresh) {
+        LocalDate day = today();
         Snapshot snapshot;
         boolean owner = false;
 
@@ -90,12 +92,13 @@ public class QueueService {
             Snapshot cached = snapshots.get(clinicId);
             long now = clock.millis();
 
-            if (!fresh && cached != null
+            if (!fresh && cached != null && day.equals(cached.day)
                     && (cached.pending || now - cached.fetchedAt < SNAPSHOT_TTL.toMillis())) {
                 // Still warm, or still loading: either way this caller joins it.
                 snapshot = cached;
             } else {
                 snapshot = new Snapshot();
+                snapshot.day = day;
                 snapshot.fetchedAt = now;
                 snapshots.put(clinicId, snapshot);
                 owner = true;
@@ -104,7 +107,7 @@ public class QueueService {
 
         if (owner) {
             try {
-                List<Token> result = List.copyOf(tokens.findForDay(clinicId, today()));
+                List<Token> result = List.copyOf(tokens.findForDay(clinicId, day));
                 snapshot.fetchedAt = clock.millis();
                 snapshot.pending = false;
                 snapshot.future.complete(result);
@@ -151,19 +154,6 @@ public class QueueService {
     }
 
     /**
-     * The number the next patient should be given today, read through the same
-     * path everything else uses so it is allocated against exactly the set the
-     * queue will show. The unique index is the guarantee; the caller retries.
-     */
-    public int nextTokenNumber(UUID clinicId) {
-        return todayTokens(clinicId, true).stream().mapToInt(Token::tokenNumber).max().orElse(0) + 1;
-    }
-
-    public Optional<Token> nextWaiting(UUID clinicId) {
-        return QueueRules.waitingInOrder(todayTokens(clinicId, true)).stream().findFirst();
-    }
-
-    /**
      * A patient's live token for today by phone number, so an inbound WhatsApp
      * message can be answered without the patient quoting an id. Matches on the
      * last 10 digits, since WhatsApp delivers numbers in E.164.
@@ -175,11 +165,13 @@ public class QueueService {
         }
         String last10 = digits.substring(digits.length() - 10);
 
-        return todayTokens(clinicId, false).stream()
+        List<Token> matches = todayTokens(clinicId, true).stream()
                 .filter(Token::isActive)
                 .filter(token -> token.patientPhone() != null
                         && token.patientPhone().replaceAll("\\D", "").endsWith(last10))
-                .findFirst();
+                .limit(2).toList();
+        return matches.size() == 1 && matches.getFirst().notifyAllowed()
+                ? Optional.of(matches.getFirst()) : Optional.empty();
     }
 
     /**
@@ -208,7 +200,7 @@ public class QueueService {
         } catch (RuntimeException error) {
             // A wait estimate is not worth failing a request over; the caller
             // falls back to the clinic's configured figure.
-            log.error("pace history read failed: {}", error.getMessage());
+            log.error("pace history read failed: {}", error.getClass().getSimpleName());
             return null;
         }
 

@@ -27,7 +27,7 @@ public final class TestDatabase {
     public static synchronized EmbeddedPostgres get() {
         if (postgres == null) {
             try {
-                postgres = EmbeddedPostgres.builder().start();
+                postgres = EmbeddedPostgres.builder().setServerConfig("unix_socket_directories", "").setServerConfig("listen_addresses", "127.0.0.1").start();
                 try (Connection connection = postgres.getPostgresDatabase().getConnection();
                      Statement statement = connection.createStatement()) {
                     // Supabase's built-in roles, which the schema's RLS policies name.

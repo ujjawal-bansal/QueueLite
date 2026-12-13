@@ -94,7 +94,7 @@ public class WhatsAppBotService {
                 notifier.replyToPatient(from, statusReply(clinic.get(), from));
             }
         } catch (Exception error) {
-            log.error("whatsapp webhook handling failed: {}", error.getMessage());
+            log.error("whatsapp webhook handling failed: {}", error.getClass().getSimpleName());
         }
     }
 
@@ -120,24 +120,28 @@ public class WhatsAppBotService {
                 ? "Now serving #" + state.currentTokenNumber() + "."
                 : "The queue has not started yet.";
 
+        if (clinic.paused(queue.now())) return "Consultations paused. Check again after "
+                + IstTime.formatClock(clinic.pausedUntil()) + ". Track: " + link;
         if (ahead == 0) {
             return "You're next - token #" + token.tokenNumber() + ". " + nowServing + " Track: " + link;
         }
 
         String aheadLabel = ahead + " " + (ahead == 1 ? "patient" : "patients") + " ahead of you";
-        Instant readyAt = QueueRules.estimateReadyAt(ahead, state.minutesPerPatient(), queue.now());
+        WaitWindow window = WaitWindow.forecast(clinic, state, token, queue.now());
+        if (window == null) return "Please contact reception for an update.";
+        Instant readyAt = window.estimate();
 
         // Past closing the arithmetic still produces a time, but one the clinic
         // will not be open at. Say so plainly instead of quoting it.
         if (QueueRules.isAfterClosing(readyAt, clinic, queue.now())) {
             return "Your token is #" + token.tokenNumber() + ". " + nowServing + " " + aheadLabel + ", "
-                    + "which is more than we can see before closing today. Please call the "
+                    + "which may run past closing today. Please call the "
                     + "front desk" + (hasPhone ? " on " + clinic.phone() : "") + " to check. Track: " + link;
         }
 
         // A clock time is what someone forty back can actually act on.
         return "Your token is #" + token.tokenNumber() + ". " + nowServing + " "
                 + aheadLabel + " - around " + IstTime.formatClock(readyAt) + ". "
-                + "We'll message you when you're close. Track: " + link;
+                + "Times can change. Track: " + link;
     }
 }

@@ -29,7 +29,9 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
         try {
             chain.doFilter(request, response);
         } finally {
-            String path = request.getRequestURI();
+            // Never log raw paths, including unmatched paths containing private ticket IDs.
+            Object route = request.getAttribute(org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+            String path = route == null ? "" : route.toString();
             if (!path.equals("/api/health") && path.startsWith("/api")) {
                 log.info("{} {} {} {}ms", request.getMethod(), path, response.getStatus(),
                         (System.nanoTime() - started) / 1_000_000);

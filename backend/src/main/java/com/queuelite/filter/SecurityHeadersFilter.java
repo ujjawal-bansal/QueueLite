@@ -43,6 +43,7 @@ public class SecurityHeadersFilter extends OncePerRequestFilter {
         response.setHeader("X-Frame-Options", "SAMEORIGIN");
         response.setHeader("X-Permitted-Cross-Domain-Policies", "none");
         response.setHeader("X-XSS-Protection", "0");
+        if (request.getRequestURI().startsWith("/api/")) response.setHeader("Cache-Control", "private, no-store");
         chain.doFilter(request, response);
     }
 }

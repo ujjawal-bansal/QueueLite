@@ -1,6 +1,8 @@
 package com.queuelite.model;
 
 import java.util.UUID;
+import java.time.Instant;
+import java.time.LocalDate;
 
 /**
  * The one clinic this deployment serves. Name, doctor, hours and pace all live
@@ -17,7 +19,18 @@ public record Clinic(
         // Postgres `time` as text ("18:00:00"), the shape the frontend expects.
         String opensAt,
         String closesAt,
-        Integer avgConsultMinutes) {
+        Integer avgConsultMinutes,
+        Instant pausedUntil, LocalDate closedOn, int policyVersion) {
+
+    public Clinic(UUID id, String name, String slug, String doctorName, String address, String phone,
+                  String mapsUrl, String opensAt, String closesAt, Integer avgConsultMinutes) {
+        this(id, name, slug, doctorName, address, phone, mapsUrl, opensAt, closesAt,
+                avgConsultMinutes, null, null, 0);
+    }
+
+    public boolean paused(Instant now) {
+        return pausedUntil != null && pausedUntil.isAfter(now);
+    }
 
     /** What a patient may see: everything on its Google listing, nothing about the queue. */
     public record Public(

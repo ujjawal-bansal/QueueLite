@@ -42,7 +42,9 @@ public class TokenRepository {
             rs.getString("follow_up_note"),
             rs.getString("follow_up_status"),
             timestamp(rs, "heads_up_sent_at"),
-            timestamp(rs, "turn_notified_at"));
+            timestamp(rs, "turn_notified_at"),
+            rs.getInt("revision"), rs.getBoolean("remote"),
+            timestamp(rs, "checked_in_at"), rs.getBoolean("notify_allowed"));
 
     private final JdbcClient jdbc;
     /** How many times today's queue was read from the database; the tests watch it. */
@@ -83,12 +85,26 @@ public class TokenRepository {
      * which surfaces as a DuplicateKeyException for the caller to retry.
      */
     public Token insert(UUID clinicId, int tokenNumber, String name, String phone, LocalDate day, Instant now) {
+        return insert(clinicId, tokenNumber, name, phone, day, now, null, false, false);
+    }
+
+    public Optional<Token> registration(UUID clinic, UUID key) {
+        return jdbc.sql("select * from tokens where clinic_id=:clinic and registration_key=:key")
+                .param("clinic", clinic).param("key", key).query(TOKEN).optional();
+    }
+
+    public Token insert(UUID clinicId, int tokenNumber, String name, String phone, LocalDate day, Instant now,
+                        UUID key, boolean remote, boolean notify) {
         return jdbc.sql("""
-                        insert into tokens (clinic_id, token_number, patient_name, patient_phone, status, token_day, created_at)
-                        values (:clinic, :number, :name, :phone, 'waiting', :day, :now)
+                        insert into tokens (clinic_id, token_number, patient_name, patient_phone, status, token_day,
+                                            created_at, registration_key, remote, checked_in_at, notify_allowed)
+                        values (:clinic, :number, :name, :phone, :status, :day, :now, :key, :remote,
+                                case when :remote then null else cast(:now as timestamptz) end, :notify)
                         returning *""")
                 .param("clinic", clinicId)
                 .param("number", tokenNumber)
+                .param("key", key).param("remote", remote).param("notify", notify)
+                .param("status", remote ? Token.RESERVED : Token.WAITING)
                 .param("name", name)
                 .param("phone", phone)
                 .param("day", day)
@@ -105,18 +121,18 @@ public class TokenRepository {
     @Transactional
     public Optional<Token> callIn(UUID clinicId, UUID tokenId, LocalDate day, Instant now) {
         jdbc.sql("""
-                        update tokens set status = 'done'
+                        update tokens set status = 'done', completed_at = :now, revision = revision + 1
                          where clinic_id = :clinic and status = 'in_progress' and id <> :id and token_day = :day""")
                 .param("clinic", clinicId)
                 .param("id", tokenId)
-                .param("day", day)
+                .param("day", day).param("now", utc(now))
                 .update();
 
         return jdbc.sql("""
-                        update tokens set status = 'in_progress', called_in_at = :now
-                         where id = :id and clinic_id = :clinic
+                        update tokens set status = 'in_progress', called_in_at = :now, revision = revision + 1
+                         where id = :id and clinic_id = :clinic and token_day = :day and status = 'waiting'
                         returning *""")
-                .param("now", utc(now))
+                .param("now", utc(now)).param("day", day)
                 .param("id", tokenId)
                 .param("clinic", clinicId)
                 .query(TOKEN)
@@ -131,7 +147,7 @@ public class TokenRepository {
     public Optional<Token> pushBack(UUID clinicId, UUID tokenId, BigDecimal position) {
         return jdbc.sql("""
                         update tokens
-                           set queue_position = :position, status = 'waiting',
+                           set queue_position = :position, status = 'waiting', revision = revision + 1,
                                called_in_at = null, completed_at = null,
                                heads_up_sent_at = null, turn_notified_at = null
                          where id = :id and clinic_id = :clinic
@@ -152,7 +168,7 @@ public class TokenRepository {
             default -> "";
         };
 
-        var statement = jdbc.sql("update tokens set status = :status" + extra
+        var statement = jdbc.sql("update tokens set revision = revision + 1, status = :status" + extra
                         + " where id = :id and clinic_id = :clinic returning *")
                 .param("status", status)
                 .param("id", tokenId)
@@ -165,6 +181,14 @@ public class TokenRepository {
         return statement.query(TOKEN).optional();
     }
 
+    public Token checkIn(UUID clinic, UUID token, BigDecimal position, Instant now) {
+        return jdbc.sql("""
+                update tokens set status='waiting', checked_in_at=:now, queue_position=:position,
+                    revision=revision+1 where id=:id and clinic_id=:clinic and status='reserved' returning *
+                """).param("now", utc(now)).param("position", position)
+                .param("id", token).param("clinic", clinic).query(TOKEN).single();
+    }
+
     /**
      * Claims a reminder, returning true only for the caller that won.
      *
@@ -172,19 +196,21 @@ public class TokenRepository {
      * rows and sends nothing. That holds across a retried request and across
      * the two instances a redeploy briefly runs.
      */
-    public boolean claimReminder(UUID tokenId, String kind, Instant now) {
+    public boolean claimReminder(Token token, String kind, Instant now) {
         String column = reminderColumn(kind);
-        return jdbc.sql("update tokens set " + column + " = :now where id = :id and " + column + " is null")
-                .param("now", utc(now))
-                .param("id", tokenId)
-                .update() > 0;
+        return jdbc.sql("update tokens set " + column + " = :now where id = :id and " + column + " is null " + """
+                 and notify_allowed and revision=:revision and status='waiting' and token_day=:day
+                 and clinic_id=:clinic and not exists
+                 (select 1 from clinics where id=:clinic and paused_until>:now)
+                """).param("now", utc(now)).param("id", token.id())
+                .param("revision", token.revision()).param("clinic", token.clinicId())
+                .param("day", com.queuelite.util.IstTime.today(now)).update() > 0;
     }
 
-    /** Hands a claim back, used only when the send definitely did not happen. */
-    public void releaseReminder(UUID tokenId, String kind) {
-        jdbc.sql("update tokens set " + reminderColumn(kind) + " = null where id = :id")
-                .param("id", tokenId)
-                .update();
+    public void releaseReminder(Token token, String kind) {
+        String column = reminderColumn(kind);
+        jdbc.sql("update tokens set " + column + " = null where id=:id and clinic_id=:clinic and revision=:revision")
+                .param("id", token.id()).param("clinic", token.clinicId()).param("revision", token.revision()).update();
     }
 
     public record CallIn(Instant calledInAt, Instant createdAt) {}
@@ -207,13 +233,14 @@ public class TokenRepository {
 
     // ---- follow-ups: stored on the visit they were given at ----
 
-    public Optional<Token> setFollowUp(UUID tokenId, LocalDate dueOn, String note) {
+    public Optional<Token> setFollowUp(UUID clinicId, UUID tokenId, LocalDate dueOn, String note) {
         return jdbc.sql("""
                         update tokens
-                           set follow_up_due_on = :due, follow_up_note = :note, follow_up_status = 'scheduled'
-                         where id = :id
+                           set follow_up_due_on = :due, follow_up_note = :note,
+                               follow_up_status = 'scheduled', revision = revision + 1
+                         where id = :id and clinic_id = :clinic and status = 'done' and follow_up_status is null
                         returning *""")
-                .param("due", dueOn)
+                .param("clinic", clinicId).param("due", dueOn)
                 .param("note", note)
                 .param("id", tokenId)
                 .query(TOKEN)
@@ -235,8 +262,8 @@ public class TokenRepository {
     /** Only a token that actually carries a follow-up can have one closed. */
     public Optional<Token> setFollowUpStatus(UUID clinicId, UUID tokenId, String status) {
         return jdbc.sql("""
-                        update tokens set follow_up_status = :status
-                         where id = :id and clinic_id = :clinic and follow_up_due_on is not null
+                        update tokens set follow_up_status = :status, revision = revision + 1
+                         where id = :id and clinic_id = :clinic and follow_up_status = 'scheduled'
                         returning *""")
                 .param("status", status)
                 .param("id", tokenId)

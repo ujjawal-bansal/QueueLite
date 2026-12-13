@@ -31,12 +31,12 @@ class QueueRulesTest {
                 "98000000" + String.format("%02d", number), status,
                 OffsetDateTime.ofInstant(NOW, ZoneOffset.UTC), LocalDate.of(2026, 8, 28),
                 calledInAt == null ? null : OffsetDateTime.ofInstant(calledInAt, ZoneOffset.UTC), null,
-                position == null ? null : new BigDecimal(position), null, null, null, null, null);
+                position == null ? null : new BigDecimal(position), null, null, null, null, null, 0, false, null, true);
     }
 
     static Token withPosition(Token token, BigDecimal position, String status) {
         return new Token(token.id(), token.clinicId(), token.tokenNumber(), token.patientName(), token.patientPhone(),
-                status, token.createdAt(), token.tokenDay(), null, null, position, null, null, null, null, null);
+                status, token.createdAt(), token.tokenDay(), null, null, position, null, null, null, null, null, 0, false, null, true);
     }
 
     static List<Token> waiting(int count) {

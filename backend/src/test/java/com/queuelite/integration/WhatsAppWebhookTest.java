@@ -74,9 +74,9 @@ class WhatsAppWebhookTest extends ApiTestBase {
         // WhatsApp delivers E.164, the desk typed ten digits; the last ten match.
         String reply = webhook.statusReply(clinic, "919876500004");
         assertThat(reply).startsWith("Your token is #4. Now serving #1. 2 patients ahead of you - around ")
-                .contains("We'll message you when you're close. Track: http://localhost:5173/q/test-clinic/");
-        // Two ahead at six minutes each from 10:30.
-        assertThat(reply).contains("around 10:42 am");
+                .contains("Times can change. Track: http://localhost:5173/q/test-clinic/");
+        // Two waiting plus the visit that just started, at six minutes each from 10:30.
+        assertThat(reply).contains("around 10:48 am");
 
         assertThat(webhook.statusReply(clinic, "919876500002")).startsWith("You're next - token #2. Now serving #1.");
         assertThat(webhook.statusReply(clinic, "919876500001")).isEqualTo("It's your turn now - token #1. Please go in.");
