@@ -168,6 +168,7 @@ export function toCsv(tokens = []) {
     'Source',
     'Checked in',
     'Before check-in (min)',
+    'Later number called before arrival',
   ]
 
   const rows = [...tokens]
@@ -186,6 +187,11 @@ export function toCsv(tokens = []) {
       token.remote ? 'Remote' : token.checked_in_at ? 'Desk' : 'Unrecorded',
       formatClock(token.checked_in_at),
       token.remote ? (minutesBetween(token.created_at, token.checked_in_at) ?? '') : '',
+      typeof token.passed_at_check_in === 'boolean'
+        ? token.passed_at_check_in
+          ? 'Yes'
+          : 'No'
+        : '',
     ])
 
   return [header, ...rows].map((row) => row.map(escapeCell).join(',')).join('\n')
@@ -209,6 +215,9 @@ export function arrivalMetrics(tokens) {
   const before = remote
     .map((t) => minutesBetween(t.created_at, t.checked_in_at))
     .filter((n) => n !== null)
+  const observed = remote.filter(
+    (t) => t.checked_in_at && typeof t.passed_at_check_in === 'boolean',
+  )
   const onSite = tokens
     .filter((t) => ['done', 'in_progress'].includes(t.status))
     .map((t) => minutesBetween(t.checked_in_at, t.called_in_at))
@@ -219,6 +228,8 @@ export function arrivalMetrics(tokens) {
     pending: remote.filter((t) => t.status === 'reserved').length,
     cancelled: remote.filter((t) => t.status === 'cancelled').length,
     arrived: before.length,
+    observed: observed.length,
+    passed: observed.filter((t) => t.passed_at_check_in).length,
     virtual: median(before),
     measured: onSite.length,
     p90: onSite[Math.ceil(onSite.length * 0.9) - 1] ?? null,

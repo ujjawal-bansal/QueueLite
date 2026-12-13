@@ -13,7 +13,7 @@ const PatientPage = lazy(() => import('./pages/PatientPage'))
 const BoardPage = lazy(() => import('./pages/BoardPage'))
 
 function Pages() {
-  const { pathname } = useLocation()
+  const { pathname, hash } = useLocation()
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [pathname])
@@ -51,7 +51,7 @@ function Pages() {
             </RequireStaff>
           }
         />
-        <Route path="/join/:slug" element={<JoinPage />} />
+        <Route path="/join/:slug" element={<JoinPage key={hash} />} />
         <Route path="/q/:slug/:tokenId" element={<PatientPage />} />
         <Route path="/board/:slug" element={<BoardPage />} />
         <Route path="*" element={<NotFoundPage />} />
