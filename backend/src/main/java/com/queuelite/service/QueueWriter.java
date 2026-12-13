@@ -35,13 +35,17 @@ public class QueueWriter {
     private final QueueService queue;
     private final ClinicService clinics;
     private final int dailyRemoteLimit;
+    private final int dailyLimit;
 
     public QueueWriter(JdbcClient db, TokenRepository tokens, QueueService queue, ClinicService clinics,
-                       @Value("${OPD_REMOTE_LIMIT:20}") int dailyRemoteLimit) {
+                       @Value("${OPD_REMOTE_LIMIT:20}") int dailyRemoteLimit,
+                       @Value("${OPD_DAILY_LIMIT:0}") int dailyLimit) {
         this.db = db;
         this.tokens = tokens;
         this.queue = queue;
         this.clinics = clinics;
+        if (dailyLimit < 0 || dailyRemoteLimit < 0) throw new IllegalArgumentException("Invalid registration limit");
+        this.dailyLimit = dailyLimit;
         this.dailyRemoteLimit = dailyRemoteLimit;
     }
 
@@ -73,6 +77,10 @@ public class QueueWriter {
         }
     }
 
+    public int capacity() { return dailyLimit; }
+
+    public boolean full(int issued) { return dailyLimit > 0 && issued >= dailyLimit; }
+
     private void remoteOpen(Clinic clinic, Instant now) {
         Instant closing = IstTime.instantToday(clinic.closesAt(), now);
         if (IstTime.today(now).equals(clinic.closedOn()) || closing == null || !now.isBefore(closing)
@@ -89,6 +97,8 @@ public class QueueWriter {
         Clinic clinic = lock(input);
         Instant now = queue.now();
         remoteOpen(clinic, now);
+        if (dailyLimit > 0 && full(tokens.lastNumber(clinic.id(), IstTime.today(now))))
+            throw conflict("Daily capacity reached. Contact reception.");
         db.sql("delete from opd_invites where clinic_id=:id and expires_at<=:now")
                 .param("id", clinic.id()).param("now", now.atOffset(ZoneOffset.UTC)).update();
         Instant closing = IstTime.instantToday(clinic.closesAt(), now);
@@ -130,14 +140,14 @@ public class QueueWriter {
         }
         if (day.equals(clinic.closedOn())) throw conflict("Registration is closed for today.");
         if (remote) remoteOpen(clinic, now);
-        var today = tokens.findForDay(clinic.id(), day);
-        if (!request.separate() && today.stream().anyMatch(t ->
-                (t.isActive() || Token.RESERVED.equals(t.status())) && t.patientPhone().equals(request.phone())
-                && identity(t.patientName()).equals(identity(request.name())))) {
+        int last = tokens.lastNumber(clinic.id(), day);
+        if (full(last)) throw conflict("Daily capacity reached. Contact reception.");
+        if (!request.separate() && tokens.activeNames(clinic.id(), day, request.phone()).stream()
+                .anyMatch(name -> identity(name).equals(identity(request.name())))) {
             throw conflict(remote ? "Contact reception to complete registration."
                     : "A matching visit just appeared. Refresh and review it first.");
         }
-        int number = today.isEmpty() ? 1 : today.getLast().tokenNumber() + 1;
+        int number = last + 1;
         Token created = tokens.insert(clinic.id(), number, request.name(), request.phone(), day, now,
                 request.key(), remote, !remote && request.notifyAllowed());
         if (remote) {
@@ -215,13 +225,12 @@ public class QueueWriter {
         if ("check-in".equals(action)) {
             if (!Token.RESERVED.equals(previous)) throw changed();
             // Once a later number has already gone in, rejoin behind all currently waiting people.
-            boolean passed = today.stream().anyMatch(t -> t.tokenNumber() > visit.tokenNumber() && t.calledInAt() != null);
+            boolean passed = QueueRules.missedWindow(today, visit);
             BigDecimal position = null;
             if (passed) {
-                BigDecimal nextNumber = BigDecimal.valueOf(today.getLast().tokenNumber() + 1L);
                 BigDecimal tail = QueueRules.waitingInOrder(today).stream().map(QueueRules::effectivePosition)
                         .max(BigDecimal::compareTo).orElse(BigDecimal.ZERO);
-                position = tail.max(nextNumber.subtract(BigDecimal.ONE)).add(nextNumber).divide(BigDecimal.TWO);
+                position = QueueRules.tailPosition(today, tail);
             }
             return tokens.checkIn(clinic.id(), id, position, now);
         }
