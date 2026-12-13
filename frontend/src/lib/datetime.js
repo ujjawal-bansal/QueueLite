@@ -39,7 +39,7 @@ export function formatClock(instant) {
  * Read at midday so the label cannot slip a day either side of midnight
  * whichever timezone the browser happens to be in.
  */
-export function formatDayDate(day, { weekday = 'short', month = 'short' } = {}) {
+export function formatDayDate(day, { weekday = 'short', month = 'short', year } = {}) {
   if (!day) {
     return ''
   }
@@ -52,6 +52,7 @@ export function formatDayDate(day, { weekday = 'short', month = 'short' } = {}) 
 
   return new Intl.DateTimeFormat('en-IN', {
     weekday,
+    year,
     day: 'numeric',
     month,
     timeZone: IST,

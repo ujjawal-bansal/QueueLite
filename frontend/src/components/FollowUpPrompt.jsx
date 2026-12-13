@@ -17,7 +17,11 @@ function FollowUpPrompt({ token, isSaving, error, onSave, onSkip }) {
   const [note, setNote] = useState('')
 
   const chosen = days ?? (customDays ? Number(customDays) : null)
-  const canSave = Number.isInteger(chosen) && chosen >= 1 && chosen <= 365
+  const canSave =
+    (days !== null || /^\d{1,3}$/.test(customDays)) &&
+    Number.isInteger(chosen) &&
+    chosen >= 1 &&
+    chosen <= 365
 
   return (
     <section className="follow-up-prompt">
@@ -26,7 +30,7 @@ function FollowUpPrompt({ token, isSaving, error, onSave, onSkip }) {
           <p>Follow-up for #{token.token_number}</p>
           <strong>{token.patient_name}</strong>
         </div>
-        <button type="button" className="dismiss-button" onClick={onSkip}>
+        <button type="button" className="link-button" disabled={isSaving} onClick={onSkip}>
           Skip
         </button>
       </div>
@@ -38,11 +42,10 @@ function FollowUpPrompt({ token, isSaving, error, onSave, onSkip }) {
             key={value}
             type="button"
             className={
-              days === value
-                ? 'push-back-choice push-back-choice-active'
-                : 'push-back-choice'
+              days === value ? 'push-back-choice push-back-choice-active' : 'push-back-choice'
             }
             aria-pressed={days === value}
+            disabled={isSaving}
             onClick={() => {
               setDays(value)
               setCustomDays('')
@@ -56,10 +59,13 @@ function FollowUpPrompt({ token, isSaving, error, onSave, onSkip }) {
           inputMode="numeric"
           className="follow-up-custom"
           value={customDays}
-          placeholder="other"
+          placeholder="Days"
           aria-label="Other number of days"
+          aria-invalid={Boolean(customDays && !canSave)}
+          aria-describedby={customDays && !canSave ? 'interval-error' : undefined}
+          readOnly={isSaving}
           onChange={(event) => {
-            setCustomDays(event.target.value.replace(/\D/g, '').slice(0, 3))
+            setCustomDays(event.target.value)
             setDays(null)
           }}
         />
@@ -70,13 +76,26 @@ function FollowUpPrompt({ token, isSaving, error, onSave, onSkip }) {
         <input
           type="text"
           value={note}
+          readOnly={isSaving}
           maxLength={500}
           placeholder="e.g. bring old glasses, check pressure"
           onChange={(event) => setNote(event.target.value)}
         />
       </label>
 
-      {error ? <p className="form-error">{error}</p> : null}
+      {customDays && !canSave && (
+        <p role="alert" className="form-error" id="interval-error">
+          Choose 1 to 365 whole days
+        </p>
+      )}
+      {canSave && chosen > 30 && (
+        <p role="status">This visit will appear in Follow-ups 30 days before it is due.</p>
+      )}
+      {error ? (
+        <p role="alert" className="form-error">
+          {error}
+        </p>
+      ) : null}
 
       <button
         type="button"
@@ -84,7 +103,9 @@ function FollowUpPrompt({ token, isSaving, error, onSave, onSkip }) {
         disabled={!canSave || isSaving}
         onClick={() => onSave(token, chosen, note.trim())}
       >
-        {isSaving ? 'Saving...' : `Schedule follow-up${canSave ? ` in ${chosen} days` : ''}`}
+        {isSaving
+          ? 'Saving...'
+          : `Schedule follow-up${canSave ? ` in ${chosen} ${chosen === 1 ? 'day' : 'days'}` : ''}`}
       </button>
     </section>
   )
