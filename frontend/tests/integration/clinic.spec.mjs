@@ -43,6 +43,7 @@ test('a private invitation, travel plan, staff arrival, pause, call and report r
       return route.continue()
     })
   }
+  await page.clock.setFixedTime(new Date('2026-08-28T05:00:00Z'))
   await page.goto('/staff/test-clinic')
   await page.getByLabel('Passcode').fill(process.env.OPD_TEST_PASSCODE)
   await page.keyboard.press('Enter')
@@ -88,6 +89,7 @@ test('a private invitation, travel plan, staff arrival, pause, call and report r
   await expect(page.locator('.current .who')).toContainText('#2')
   await page.getByRole('link', { name: 'Report' }).click()
   await expect(page.locator('.arrival-report')).toContainText('1 of 13')
+  await expect(page.locator('.arrival-report')).toContainText('23m')
   await capture(page, info, 'report', 1440)
   await audit(page)
   await visitor.close()
