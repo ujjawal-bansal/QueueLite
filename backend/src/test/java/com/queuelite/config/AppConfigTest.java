@@ -9,6 +9,20 @@ import org.junit.jupiter.api.Test;
 
 class AppConfigTest {
 
+    @Test
+    void googleRequiresBothSettingsAndNormalizesTheList() {
+        var env = valid();
+        assertThat(AppConfig.from(env::get).googleEnabled()).isFalse();
+        env.put("GOOGLE_CLIENT_ID", "test.apps.googleusercontent.com");
+        assertThatThrownBy(() -> AppConfig.from(env::get)).hasMessageContaining("STAFF_GOOGLE_EMAILS");
+        env.put("STAFF_GOOGLE_EMAILS", "invalid");
+        assertThatThrownBy(() -> AppConfig.from(env::get)).hasMessageContaining("STAFF_GOOGLE_EMAILS");
+        env.put("STAFF_GOOGLE_EMAILS", " Desk@Gmail.com , second@example.org ");
+        assertThat(AppConfig.from(env::get).staffGoogleEmails()).containsExactly("desk@gmail.com", "second@example.org");
+        env.remove("GOOGLE_CLIENT_ID");
+        assertThatThrownBy(() -> AppConfig.from(env::get)).hasMessageContaining("GOOGLE_CLIENT_ID");
+    }
+
     static Map<String, String> valid() {
         Map<String, String> env = new HashMap<>();
         env.put("DATABASE_URL", "postgresql://postgres.abcd:p%40ss@aws-0-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require");

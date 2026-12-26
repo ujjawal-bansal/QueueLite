@@ -8,6 +8,7 @@ import com.queuelite.security.RateLimited;
 import com.queuelite.security.RateLimiter.Budget;
 import com.queuelite.security.StaffOnly;
 import com.queuelite.service.AuthService;
+import com.queuelite.service.GoogleStaffLogin;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -32,9 +33,29 @@ public class AuthController {
     private final AuthService auth;
     private final AppConfig config;
 
-    public AuthController(AuthService auth, AppConfig config) {
+    private final GoogleStaffLogin google;
+
+    public AuthController(AuthService auth, AppConfig config, GoogleStaffLogin google) {
+        this.google = google;
         this.auth = auth;
         this.config = config;
+    }
+
+    @GetMapping("/methods")
+    public ApiResponse<?> methods() {
+        Map<String, Object> methods = new LinkedHashMap<>();
+        methods.put("google_client_id", config.googleEnabled() ? config.googleClientId() : null);
+        return ApiResponse.ok(methods);
+    }
+
+    @PostMapping("/google")
+    @RateLimited(Budget.LOGIN)
+    public ResponseEntity<?> googleLogin(@RequestBody(required = false) JsonNode body) {
+        String email = google.verify(text(body, "credential"));
+        log.info("staff signed in with Google email={}", email);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, auth.sessionCookie(auth.issueSession("google", email)).toString())
+                .body(ApiResponse.ok(Map.of("clinic_slug", config.clinicSlug(), "via", "google", "email", email)));
     }
 
     @PostMapping("/login")
@@ -92,6 +113,9 @@ public class AuthController {
         data.put("signed_in", true);
         data.put("clinic_slug", staff.clinic());
         data.put("via", staff.via() == null ? "passcode" : staff.via());
+        if (staff.email() != null) {
+            data.put("email", staff.email());
+        }
         data.put("recovery_available", auth.isRecoveryEnabled());
         return ApiResponse.ok(data);
     }

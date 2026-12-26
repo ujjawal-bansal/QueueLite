@@ -142,6 +142,17 @@ export function recoverAccess(code) {
   })
 }
 
+export function getAuthMethods() {
+  return request('/api/auth/methods', { allowRetry: false })
+}
+
+export function signInWithGoogle(credential) {
+  return request('/api/auth/google', {
+    method: 'POST',
+    body: JSON.stringify({ credential }),
+  })
+}
+
 export function logout() {
   return request('/api/auth/logout', { method: 'POST' })
 }

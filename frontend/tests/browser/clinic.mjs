@@ -82,6 +82,7 @@ export async function mockClinic(page, options = {}) {
       state.sleep = null
       return fail(503)
     }
+    if (path === 'auth/methods') return ok({ google_client_id: null })
     if (path === 'auth/session') return state.signedIn ? ok({ via: 'passcode' }) : fail(401)
     if (path === 'auth/recover') return fail(404)
     if (path === 'auth/login' || path === 'auth/logout') {

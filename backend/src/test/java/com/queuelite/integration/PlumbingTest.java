@@ -107,6 +107,17 @@ class PlumbingTest extends ApiTestBase {
     }
 
     @Test
+    void googleIsOptionalAndDoesNotExposeTheStaffList() {
+        Api.Response methods = api.get("/api/auth/methods");
+        assertThat(methods.status()).isEqualTo(200);
+        assertThat(methods.data().path("google_client_id").asText("")).isEmpty();
+        assertThat(methods.data().size()).isLessThanOrEqualTo(1);
+        Api.Response result = api.post("/api/auth/google", "{}");
+        assertThat(result.status()).isEqualTo(404);
+        assertThat(result.headers().firstValue("set-cookie")).isEmpty();
+    }
+
+    @Test
     void signingOutClearsTheCookie() {
         Api.Response logout = api.post("/api/auth/logout", null);
         assertThat(logout.status()).isEqualTo(200);

@@ -58,11 +58,16 @@ public class AuthService {
      * keep telling staff they are on the break-glass code.
      */
     public String issueSession(String via) {
+        return issueSession(via, null);
+    }
+
+    public String issueSession(String via, String email) {
         Instant now = clock.instant();
         return Jwts.builder()
                 .claim("role", "staff")
                 .claim("clinic", config.clinicSlug())
                 .claim("via", via)
+                .claim("email", email)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(sessionTtl())))
                 .signWith(key, Jwts.SIG.HS256)
@@ -80,10 +85,15 @@ public class AuthService {
                     .build()
                     .parseSignedClaims(token)
                     .getPayload();
+            String via = claims.get("via", String.class);
+            String email = claims.get("email", String.class);
+            if ("google".equals(via) && (email == null || !config.staffGoogleEmails().contains(email))) {
+                return null;
+            }
             return new StaffSession(
                     claims.get("role", String.class),
                     claims.get("clinic", String.class),
-                    claims.get("via", String.class));
+                    via, email);
         } catch (JwtException | IllegalArgumentException error) {
             return null;
         }

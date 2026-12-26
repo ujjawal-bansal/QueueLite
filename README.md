@@ -254,6 +254,8 @@ All responses are `{ success, data }` or `{ success, error }`.
 | `GET` | `/api/clinics/:slug/board` | public |
 | `GET` | `/api/clinics/:slug/tokens/:tokenId` | public (tracking link) |
 | `POST` | `/api/auth/login` \| `/recover` \| `/logout` | public |
+| `GET` | `/api/auth/methods` | public |
+| `POST` | `/api/auth/google` | public, when configured |
 | `GET` | `/api/auth/session` | staff |
 | `GET` | `/api/clinics/:slug/queue/today` | **staff** |
 | `POST` | `/api/clinics/:slug/tokens` | **staff** |
@@ -270,7 +272,7 @@ leave the clinic with nobody marked as seen.
 
 ### Auth
 
-One shared clinic passcode, exchanged for a signed JWT in an **httpOnly**
+The desk exchanges a clinic passcode or an approved Google sign-in for a signed JWT in an **httpOnly**
 cookie (`ql_session`, 12h). The passcode is stored only as a scrypt hash.
 
 If the desk forgets it, `STAFF_RECOVERY_CODE_HASH` enables a break-glass
@@ -278,6 +280,17 @@ sign-in: rate limited to ten attempts an hour, constant-time compared, and
 absent entirely (404, not 403) when no code is configured. A session opened
 that way shows an amber banner on every page until the passcode is reset, so a
 clinic does not quietly run on it for months.
+
+**Optional Google sign-in.** Create a Google OAuth web client and register
+the exact staff site's JavaScript origin (including the port for local development).
+Set `GOOGLE_CLIENT_ID` and `STAFF_GOOGLE_EMAILS` on the API together. The latter
+is a comma-separated list of individual Gmail or Google Workspace addresses.
+Restart the API after editing the list. Leaving both settings empty keeps
+the Google button hidden. The passcode and recovery options still work.
+
+The API checks the Google ID token, verified email and staff list before
+issuing a session. It checks Google sessions against the list on every request.
+Only the public client ID goes to the sign-in screen.
 
 The patient tracking route is deliberately public: the unguessable token UUID
 is the capability, and that endpoint never returns a phone number.

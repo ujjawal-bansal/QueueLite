@@ -33,6 +33,8 @@ public abstract class ApiTestBase {
         // The pom points the .env import at a file that does not exist, so a
         // developer's own .env never leaks into the suite; the settings the
         // tests depend on are pinned here regardless.
+        registry.add("GOOGLE_CLIENT_ID", () -> "");
+        registry.add("STAFF_GOOGLE_EMAILS", () -> "");
         registry.add("APP_ENV", () -> "test");
         registry.add("DATABASE_URL", TestDatabase::jdbcUrl);
         registry.add("DATABASE_USERNAME", () -> "postgres");

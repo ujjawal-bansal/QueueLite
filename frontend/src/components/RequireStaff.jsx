@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getSession, login, recoverAccess } from '../api/queue'
+import { getAuthMethods, getSession, login, recoverAccess, signInWithGoogle } from '../api/queue'
+import GoogleSignInButton from './GoogleSignInButton'
 import { useParams } from 'react-router-dom'
 import { Brand, Identity, Loading, Notice } from './UI'
 
@@ -20,6 +21,10 @@ function RequireStaff({ children }) {
   const [recoveryError, setRecoveryError] = useState('')
   const [recoveryUnavailable, setRecoveryUnavailable] = useState(false)
   const [isRecovering, setIsRecovering] = useState(false)
+
+  const [googleClientId, setGoogleClientId] = useState(null)
+  const [googleError, setGoogleError] = useState('')
+  const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false)
 
   const check = useCallback(async () => {
     try {
@@ -45,6 +50,44 @@ function RequireStaff({ children }) {
       window.clearTimeout(checkId)
     }
   }, [check])
+
+  // Only asked once there is a login screen to draw. If it fails the button
+  // simply does not appear; the passcode is still there.
+  useEffect(() => {
+    if (state !== 'signed-out' || googleClientId) {
+      return
+    }
+
+    getAuthMethods()
+      .then((methods) => {
+        if (mountedRef.current && methods?.google_client_id) {
+          setGoogleClientId(methods.google_client_id)
+        }
+      })
+      .catch(() => {})
+  }, [state, googleClientId])
+
+  const handleGoogleCredential = useCallback(async (credential) => {
+    setIsGoogleSigningIn(true)
+    setGoogleError('')
+
+    try {
+      const data = await signInWithGoogle(credential)
+
+      if (mountedRef.current) {
+        setSession(data)
+        setState('signed-in')
+      }
+    } catch (googleSignInError) {
+      if (mountedRef.current) {
+        setGoogleError(googleSignInError.message)
+      }
+    } finally {
+      if (mountedRef.current) {
+        setIsGoogleSigningIn(false)
+      }
+    }
+  }, [])
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -190,10 +233,21 @@ function RequireStaff({ children }) {
                 </p>
               ) : null}
 
-              <button type="submit" className="primary-button" disabled={isSubmitting}>
+              <button type="submit" className="primary-button" disabled={isSubmitting || isGoogleSigningIn}>
                 {isSubmitting ? 'Signing in...' : 'Sign In'}
               </button>
             </form>
+            {googleClientId && (
+              <>
+                <div className="login-divider">or</div>
+                <GoogleSignInButton
+                  clientId={googleClientId}
+                  onCredential={handleGoogleCredential}
+                  disabled={isGoogleSigningIn || isSubmitting}
+                />
+                {googleError && <p className="form-error" role="alert">{googleError}</p>}
+              </>
+            )}
           </>
         )}
         {/* Forgetting the passcode used to be a dead end mid-clinic. */}
@@ -201,7 +255,7 @@ function RequireStaff({ children }) {
           <button
             type="button"
             className="link-button"
-            disabled={isSubmitting}
+            disabled={isSubmitting || isGoogleSigningIn}
             onClick={() => {
               setPasscode('')
               setShowRecovery(true)
