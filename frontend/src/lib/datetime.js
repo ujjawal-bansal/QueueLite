@@ -33,13 +33,13 @@ const todayFormat = new Intl.DateTimeFormat('en-IN', {
 
 const dayFormats = new Map()
 
-const dayFormat = (weekday, month) => {
-  const key = `${weekday}|${month}`
+const dayFormat = (weekday, month, year) => {
+  const key = `${weekday}|${month}|${year}`
 
   if (!dayFormats.has(key)) {
     dayFormats.set(
       key,
-      new Intl.DateTimeFormat('en-IN', { weekday, day: 'numeric', month, timeZone: IST }),
+      new Intl.DateTimeFormat('en-IN', { weekday, day: 'numeric', month, year, timeZone: IST }),
     )
   }
 
@@ -67,7 +67,7 @@ export function formatClock(instant) {
  * Read at midday so the label cannot slip a day either side of midnight
  * whichever timezone the browser happens to be in.
  */
-export function formatDayDate(day, { weekday = 'short', month = 'short' } = {}) {
+export function formatDayDate(day, { weekday = 'short', month = 'short', year } = {}) {
   if (!day) {
     return ''
   }
@@ -78,7 +78,7 @@ export function formatDayDate(day, { weekday = 'short', month = 'short' } = {}) 
     return ''
   }
 
-  return dayFormat(weekday, month).format(date)
+  return dayFormat(weekday, month, year).format(date)
 }
 
 /** Today at the clinic, spelled out for a page heading. */

@@ -14,15 +14,26 @@ export class ApiError extends Error {
 
 // A sleeping free-tier server drops the first request while it wakes, which at
 // a clinic desk looks like the app is broken. Retry the safe-to-repeat calls
-// instead of surfacing that. POST is never retried: re-sending a token
-// creation that actually succeeded would issue the patient a second number.
-const RETRYABLE_METHODS = new Set(['GET', 'PATCH'])
+// instead of surfacing that. Even setting the same status twice could
+// overwrite another desk's work in between, so only reads are retried.
 // A free-tier instance takes 30-60s to come back from a redeploy or a sleep,
 // so a 10s window gave up while the server was still on its way. Cover a
 // realistic restart instead of making staff re-tap and wonder what broke.
 const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 12000, 15000, 15000]
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+// Cancel the backoff too. A previous lookup must not wake up later and
+// start polling for the wrong number after a tab or connection change.
+function wait(ms, signal) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(finish, ms)
+    function finish() {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', finish)
+      resolve()
+    }
+    signal?.addEventListener('abort', finish, { once: true })
+  })
+}
 
 // Lets the UI say "reconnecting" instead of appearing frozen while a sleeping
 // server wakes up.
@@ -43,13 +54,22 @@ async function request(path, options = {}) {
   }
 
   const method = (options.method || 'GET').toUpperCase()
-  const canRetry = RETRYABLE_METHODS.has(method)
+  const {
+    allowRetry = true,
+    onDate,
+    onAttempt,
+    notifyRetry = announceRetry,
+    ...fetchOptions
+  } = options
+  const canRetry = allowRetry && method === 'GET'
   const attempts = canRetry ? RETRY_DELAYS_MS.length + 1 : 1
 
   let response
   let lastError
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (options.signal?.aborted) throw new ApiError('Request cancelled', 0)
+    onAttempt?.()
     try {
       response = await fetch(`${API_BASE_URL}${path}`, {
         // The staff session is an httpOnly cookie, so it has to ride along.
@@ -58,10 +78,11 @@ async function request(path, options = {}) {
           'Content-Type': 'application/json',
           ...options.headers,
         },
-        ...options,
+        ...fetchOptions,
       })
       lastError = null
     } catch {
+      if (options.signal?.aborted) throw new ApiError('Request cancelled', 0)
       lastError = new ApiError('Cannot reach the server. Check your connection.', 0)
     }
 
@@ -73,17 +94,15 @@ async function request(path, options = {}) {
     }
 
     if (attempt < attempts - 1) {
-      announceRetry({ retrying: true, attempt: attempt + 1, total: attempts - 1 })
-      await wait(RETRY_DELAYS_MS[attempt])
+      notifyRetry({ retrying: true, attempt: attempt + 1, total: attempts - 1 })
+      await wait(RETRY_DELAYS_MS[attempt], options.signal)
       continue
     }
 
-    if (lastError) {
-      throw lastError
-    }
+    // Fall through on the last failure so the UI leaves retry mode.
   }
 
-  announceRetry({ retrying: false, attempt: 0, total: 0 })
+  if (canRetry) notifyRetry({ retrying: false, attempt: 0, total: 0 })
 
   if (lastError) {
     throw lastError
@@ -97,10 +116,13 @@ async function request(path, options = {}) {
     throw new ApiError('Could not read server response', response.status)
   }
 
-  if (!response.ok || result.success === false) {
-    throw new ApiError(result.error || 'Request failed', response.status)
+  if (!response.ok || !result || result.success === false) {
+    throw new ApiError(result?.error || 'Request failed', response.status)
   }
 
+  // A previous-day token can still resolve. Prefer the response clock to
+  // the patient's phone clock without adding a request or changing the DTO.
+  onDate?.(response.headers.get('Date'))
   return result.data
 }
 
@@ -132,12 +154,43 @@ export function getClinic() {
   return request('/api/clinic')
 }
 
-export function getQueueToday(slug) {
-  return request(`/api/clinics/${slug}/queue/today`)
+// An explicit staff action can depend on records another desk just changed.
+// Keep the check short. A late retry must never trigger a delayed write.
+async function readRecords(path, verify) {
+  if (!verify) return request(path)
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 8000)
+  try {
+    return await request(path, {
+      allowRetry: false,
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function getQueueToday(slug, { verify = false } = {}) {
+  const queue = await readRecords(`/api/clinics/${slug}/queue/today`, verify)
+  if (!Array.isArray(queue?.tokens)) {
+    throw new ApiError('Could not read the queue.', 0)
+  }
+  return queue
+}
+
+// A successful HTTP status alone is insufficient for a queue update.
+// A partial response must leave the last usable list and form intact.
+async function writeToken(path, options) {
+  const token = await request(path, options)
+  if (!token?.id || !Number.isInteger(token.token_number) || !token.status) {
+    throw new ApiError('Could not confirm the token.', 0)
+  }
+  return token
 }
 
 export function addPatient(slug, patientName, patientPhone) {
-  return request(`/api/clinics/${slug}/tokens`, {
+  return writeToken(`/api/clinics/${slug}/tokens`, {
     method: 'POST',
     body: JSON.stringify({
       patient_name: patientName,
@@ -150,46 +203,48 @@ export function addPatient(slug, patientName, patientPhone) {
 // patients are seen in queue order, so there is one control, not one per row.
 // Not retried: it is a POST, and a repeat would call in two patients.
 export function callNext(slug) {
-  return request(`/api/clinics/${slug}/call-next`, { method: 'POST' })
+  return writeToken(`/api/clinics/${slug}/call-next`, { method: 'POST' })
 }
 
 // Puts a patient back in the queue with `places` more patients ahead of them,
 // counted from where they stand now.
 export function pushBackToken(slug, tokenId, places) {
-  return request(`/api/clinics/${slug}/tokens/${tokenId}/push-back`, {
+  return writeToken(`/api/clinics/${slug}/tokens/${tokenId}/push-back`, {
     method: 'PATCH',
     body: JSON.stringify({ places }),
   })
 }
 
 export function completeToken(slug, tokenId) {
-  return request(`/api/clinics/${slug}/tokens/${tokenId}/done`, {
+  return writeToken(`/api/clinics/${slug}/tokens/${tokenId}/done`, {
     method: 'PATCH',
   })
 }
 
 export function restoreToken(slug, tokenId) {
-  return request(`/api/clinics/${slug}/tokens/${tokenId}/restore`, {
+  return writeToken(`/api/clinics/${slug}/tokens/${tokenId}/restore`, {
     method: 'PATCH',
   })
 }
 
 export function markNoShow(slug, tokenId) {
-  return request(`/api/clinics/${slug}/tokens/${tokenId}/no-show`, {
+  return writeToken(`/api/clinics/${slug}/tokens/${tokenId}/no-show`, {
     method: 'PATCH',
   })
 }
 
 // Public waiting-room board. `tokenNumber` optionally asks "where is number 47",
 // which is what a patient given only a number over the phone can look up.
-export function getBoard(slug, tokenNumber) {
+export function getBoard(slug, tokenNumber, options) {
   const query = tokenNumber ? `?token=${encodeURIComponent(tokenNumber)}` : ''
 
-  return request(`/api/clinics/${slug}/board${query}`)
+  return request(`/api/clinics/${slug}/board${query}`, options)
 }
 
-export function getFollowUps(slug) {
-  return request(`/api/clinics/${slug}/follow-ups`)
+export async function getFollowUps(slug, { verify = false } = {}) {
+  const data = await readRecords(`/api/clinics/${slug}/follow-ups`, verify)
+  if (!Array.isArray(data?.follow_ups)) throw new ApiError('Could not read follow-ups.', 0)
+  return data
 }
 
 export function addFollowUp(slug, tokenId, days, note) {
@@ -211,6 +266,6 @@ export function cancelFollowUp(slug, followUpId) {
   })
 }
 
-export function getTokenStatus(slug, tokenId) {
-  return request(`/api/clinics/${slug}/tokens/${tokenId}`)
+export function getTokenStatus(slug, tokenId, options) {
+  return request(`/api/clinics/${slug}/tokens/${tokenId}`, options)
 }
