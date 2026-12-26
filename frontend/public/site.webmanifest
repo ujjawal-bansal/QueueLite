@@ -4,8 +4,8 @@
   "description": "Live token queue for Dev Eye Care, Civil Lines, Moradabad.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f4f8fb",
-  "theme_color": "#16395c",
+  "background_color": "#f3f6f6",
+  "theme_color": "#113540",
   "icons": [
     {
       "src": "/favicon.svg",

@@ -16,7 +16,10 @@ function loadGoogleIdentity() {
       const script = document.createElement('script')
       script.src = GSI_SRC
       script.async = true
-      script.onload = () => resolve(window.google.accounts.id)
+      script.onload = () => {
+        if (window.google?.accounts?.id) resolve(window.google.accounts.id)
+        else script.onerror()
+      }
       script.onerror = () => {
         // Let a later attempt try again rather than caching the failure.
         gsiLoading = null

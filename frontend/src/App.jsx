@@ -1,17 +1,30 @@
-import { BrowserRouter, Route, Routes } from 'react-router-dom'
+import { lazy, Suspense, useEffect } from 'react'
+import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom'
 import HomePage from './pages/HomePage'
-import StaffDashboard from './pages/StaffDashboard'
-import ReportPage from './pages/ReportPage'
-import FollowUpsPage from './pages/FollowUpsPage'
-import PatientPage from './pages/PatientPage'
-import BoardPage from './pages/BoardPage'
 import NotFoundPage from './pages/NotFoundPage'
-import RequireStaff from './components/RequireStaff'
+import { Loading } from './components/UI'
 
-function App() {
+const RequireStaff = lazy(() => import('./components/RequireStaff'))
+const StaffDashboard = lazy(() => import('./pages/StaffDashboard'))
+const ReportPage = lazy(() => import('./pages/ReportPage'))
+const FollowUpsPage = lazy(() => import('./pages/FollowUpsPage'))
+const PatientPage = lazy(() => import('./pages/PatientPage'))
+const BoardPage = lazy(() => import('./pages/BoardPage'))
+
+function Pages() {
+  const { pathname } = useLocation()
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [pathname])
   return (
-    <BrowserRouter>
-      <Routes>
+    <Suspense
+      fallback={
+        <main className="center-page">
+          <Loading hint="Opening QueueLite…" />
+        </main>
+      }
+    >
+      <Routes key={pathname}>
         <Route path="/" element={<HomePage />} />
         <Route
           path="/staff/:slug"
@@ -41,8 +54,13 @@ function App() {
         <Route path="/board/:slug" element={<BoardPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
+    </Suspense>
+  )
+}
+export default function App() {
+  return (
+    <BrowserRouter>
+      <Pages />
     </BrowserRouter>
   )
 }
-
-export default App

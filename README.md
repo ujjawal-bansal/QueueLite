@@ -1,18 +1,19 @@
 # QueueLite
 
-Walk-in token queue for **Dev Eye Care**, Civil Lines, Moradabad
-(Dr. Sachin Dev). The front desk issues numbered tokens; patients follow their
-turn from a link, a public board, or by messaging the clinic on WhatsApp,
-instead of sitting in the waiting room.
+QueueLite manages the walk-in queue at **Dev Eye Care** in Moradabad.
+The front desk issues numbered tokens. Patients can check their position
+and estimated turn time on a phone, follow the waiting-room board or
+message the clinic on WhatsApp.
 
-Built for a hundred-patient day, which is a different problem from a
-ten-patient morning and is the reason behind most of what follows.
+The **Spring Boot** API handles token numbering, wait estimates and reminders.
+The React app gives staff, patients and the waiting room separate views of
+the same queue. PostgreSQL stores the queue and follow-up records.
 
 ```
-frontend/   React 19 + Vite            ->  Vercel
-backend/    Express 5 + Node 20        ->  Render
-            Supabase (Postgres)            data
-            WhatsApp Cloud API             notifications
+frontend/   React 19 + Vite                  ->  Vercel (or bundled into the API image)
+backend/    Spring Boot 3.5 + Java 21        ->  Render (Docker)
+            Supabase (Postgres, over JDBC)       data
+            WhatsApp Cloud API                   notifications
 ```
 
 ---
@@ -71,27 +72,66 @@ reach another clinic's queue.
                                             │  and a first-party cookie
                     ┌───────────────────────▼──────────────┐
                     │  Render                              │
-                    │    Express API                       │
+                    │    Spring Boot API                   │
                     │      queue snapshot (2.5s, in-proc)  │
                     │      reminder engine                 │
                     └───┬──────────────────────────────┬───┘
-                        │ service role key             │ Graph API
+                        │ JDBC (pooler)                │ Graph API
                     ┌───▼──────────────┐        ┌──────▼───────┐
                     │  Supabase        │        │  WhatsApp    │
                     │  Postgres        │        │  Cloud API   │
                     └──────────────────┘        └──────────────┘
 ```
 
-**The browser holds no database key.** Everything goes through the API, which
-uses the service role key server-side. Vercel rewrites `/api/*` to Render, so
+**The browser holds no database credentials.** Everything goes through the
+API, which connects to Postgres server-side. Vercel rewrites `/api/*` to Render, so
 the browser makes same-origin requests: no CORS preflight to get wrong, and the
 staff session cookie is first-party.
+
+### Code layout
+
+The backend is layered MVC. A request goes controller → service →
+repository, and each layer only calls the one below it.
+
+```
+backend/src/main/java/com/queuelite/
+  controller/    HTTP endpoints. Parse and validate input, call a service,
+                 shape the JSON response. No SQL, no business rules.
+  service/       Business logic: the queue snapshot, issuing and calling
+                 tokens, follow-ups, reminders, auth, the WhatsApp bot.
+                 QueueRules holds the pure ordering and estimate maths.
+    notification/  Notifier and its WhatsApp-backed implementation
+  repository/    Every SQL statement, one class per table (plain JDBC)
+  model/         Records for the domain: Token, Clinic, FollowUp, QueueState
+  dto/           Response envelope (ApiResponse)
+  exception/     ApiException and the global handler that renders it
+  security/      Staff guard, rate limiting, scrypt hashing
+  filter/        Servlet filters: security headers, request logging
+  client/        Outbound HTTP clients (WhatsApp Cloud API)
+  config/        Environment config, Spring beans, CORS and interceptors
+  util/          IST time helpers, request parsing helpers
+  cli/           One-off command line tools (hash a passcode, etc.)
+
+backend/src/test/java/com/queuelite/
+  integration/   Full-app tests over HTTP against a real Postgres
+  support/       Test harness (embedded DB, fake clock, recording notifier)
+  …              Unit tests sit in the same package as the class they cover
+
+frontend/src/
+  pages/         One component per route (the views)
+  components/    Shared UI pieces
+  api/           Every call to the backend goes through queue.js
+  lib/           Pure logic shared by pages, covered by frontend/tests
+```
 
 ### Load, and why the snapshot exists
 
 A hundred open tracking pages polling every nine seconds is roughly 700
-requests a minute, and they all arrive from Vercel's edge as one caller. Two
+requests a minute, and they all arrive from Vercel's edge as one caller. Three
 things keep that flat:
+
+- The API shares the clinic listing for up to 60 seconds across callers.
+  Missing rows and failed reads are retried on the next request.
 
 - **Tracking pages poll on a schedule set by how close the patient is:** ten
   seconds at the front of the queue, two minutes forty back, nothing at all in
@@ -116,9 +156,8 @@ live database proved unreliable. Now:
    guarantee. A duplicate is refused by the database rather than handed to a
    patient; the API retries on the collision a genuine race produces.
 
-The API also works against a database that has not had the migration applied
-yet, falling back to the same window over `created_at`. Code deploys on a push
-and migrations are run by hand, so there is always a gap.
+On an existing database, apply migration 006 before starting the API. It adds
+`token_day` and the unique index that protects daily numbering.
 
 ### Reminders
 
@@ -214,8 +253,9 @@ All responses are `{ success, data }` or `{ success, error }`.
 | `GET` | `/api/clinic` | public |
 | `GET` | `/api/clinics/:slug/board` | public |
 | `GET` | `/api/clinics/:slug/tokens/:tokenId` | public (tracking link) |
-| `POST` | `/api/auth/login` \| `/recover` \| `/google` \| `/logout` | public |
+| `POST` | `/api/auth/login` \| `/recover` \| `/logout` | public |
 | `GET` | `/api/auth/methods` | public |
+| `POST` | `/api/auth/google` | public, when configured |
 | `GET` | `/api/auth/session` | staff |
 | `GET` | `/api/clinics/:slug/queue/today` | **staff** |
 | `POST` | `/api/clinics/:slug/tokens` | **staff** |
@@ -232,7 +272,7 @@ leave the clinic with nobody marked as seen.
 
 ### Auth
 
-One shared clinic passcode, exchanged for a signed JWT in an **httpOnly**
+The desk exchanges a clinic passcode or an approved Google sign-in for a signed JWT in an **httpOnly**
 cookie (`ql_session`, 12h). The passcode is stored only as a scrypt hash.
 
 If the desk forgets it, `STAFF_RECOVERY_CODE_HASH` enables a break-glass
@@ -241,29 +281,16 @@ absent entirely (404, not 403) when no code is configured. A session opened
 that way shows an amber banner on every page until the passcode is reset, so a
 clinic does not quietly run on it for months.
 
-### Sign in with Google
+**Optional Google sign-in.** Create a Google OAuth web client and register
+the exact staff site's JavaScript origin (including the port for local development).
+Set `GOOGLE_CLIENT_ID` and `STAFF_GOOGLE_EMAILS` on the API together. The latter
+is a comma-separated list of individual Gmail or Google Workspace addresses.
+Restart the API after editing the list. Leaving both settings empty keeps
+the Google button hidden. The passcode and recovery options still work.
 
-Optional, and only for accounts the clinic lists in `STAFF_GOOGLE_EMAILS`.
-There is no self sign-up: the staff pages show every patient's name and phone
-number, so an account is added by adding its email and redeploying. Google's ID
-token is verified on the server (signature, expiry, issuer, and that it was
-issued for this app's client ID), the email must be one Google has verified,
-and the session issued is the ordinary staff cookie, marked `via: google` with
-the email, so the logs finally say who signed in. The passcode keeps working
-alongside it.
-
-To switch it on:
-
-1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials),
-   create an **OAuth client ID** of type **Web application**. Under
-   **Authorized JavaScript origins** add `https://queuelite.vercel.app` (and
-   `http://localhost:5173` plus `http://localhost` for local work). No redirect
-   URI is needed.
-2. On the OAuth consent screen, choose **External** and add the staff emails
-   as test users, or publish the app. Only the `email` and `profile` basics
-   are requested, so no Google verification review is needed.
-3. Set `GOOGLE_CLIENT_ID` and `STAFF_GOOGLE_EMAILS` on Render and redeploy.
-   The frontend asks the API for the client ID, so nothing changes on Vercel.
+The API checks the Google ID token, verified email and staff list before
+issuing a session. It checks Google sessions against the list on every request.
+Only the public client ID goes to the sign-in screen.
 
 The patient tracking route is deliberately public: the unguessable token UUID
 is the capability, and that endpoint never returns a phone number.
@@ -277,6 +304,8 @@ list.
 
 | Setting | Default | What it does |
 |---|---|---|
+| `DATABASE_URL` | none | Supabase's Postgres connection string (URI or `jdbc:` form) |
+| `APP_ENV` | `development` | `production` turns on secure cookies and JSON logs (`NODE_ENV` is also supported) |
 | `CLINIC_SLUG` | `dev-eye-care` | the one clinic this deployment serves |
 | `FRONTEND_URL` | none | CORS allow-list *and* the base of every tracking link |
 | `AVG_CONSULT_MINUTES` | `15` | minutes per patient; every estimate is built from this |
@@ -285,8 +314,6 @@ list.
 | `SESSION_TTL_HOURS` | `12` | how long a staff sign-in lasts |
 | `NOTIFIER` | `console` | `console` logs messages, `whatsapp` sends them |
 | `STAFF_RECOVERY_CODE_HASH` | unset | unset means no break-glass sign-in exists |
-| `GOOGLE_CLIENT_ID` | unset | turns on Sign in with Google |
-| `STAFF_GOOGLE_EMAILS` | unset | the Google accounts allowed in, comma separated |
 
 The server refuses to start on a malformed value and names it, rather than
 failing later at the moment somebody needs it.
@@ -326,7 +353,7 @@ queue_heads_up
 ```
 
 Variable order is what the code sends; changing it means changing
-`src/services/notifier/index.js`.
+`backend/src/main/java/com/queuelite/service/notification/MessagingNotifier.java`.
 
 **Leave `WHATSAPP_TEMPLATE_HEADS_UP` empty until its template is approved.**
 The heads-up then stays off rather than failing on every send, and nobody is
@@ -346,7 +373,18 @@ Test mode reaches five registered numbers only.
 
 `render.yaml` is checked in; create a **Blueprint** from the repo and set the
 secrets marked `sync: false`. `CLINIC_SLUG` is already `dev-eye-care` and
-`SESSION_SECRET` is generated by Render.
+`SESSION_SECRET` is generated by Render. Render builds the root `Dockerfile`:
+it compiles the React app, bundles it into the Spring Boot jar and runs that on
+a slim Java 21 runtime sized for the free tier's 512 MB.
+
+`DATABASE_URL` is Supabase's **Session pooler** connection string (Project
+Settings, Database, Connection string, URI). Render's free tier has no IPv6
+and Supabase's direct host is IPv6-only, so the direct string will not
+connect from Render.
+
+Because the image also serves the React build, the Render URL on its own is a
+complete deployment: the desk, the board and the tracker all load from it.
+Keeping Vercel in front is optional.
 
 Health check is `/api/health`. The free tier sleeps after inactivity, so the
 checked-in GitHub Action pings it every ten minutes to keep the first request
@@ -365,18 +403,30 @@ both sign-in and patient links.
 
 ### Order of operations
 
-Run migrations **before** merging, or rely on the fallbacks. The API tolerates a
-missing `token_day`, but not every future change will be so forgiving.
+Run migrations **before** merging. The API reads and writes `token_day`, so
+migration 006 must already be applied.
 
 ### Working on it locally
 
+Use Java 21 for the Spring Boot API and Node 20+ for the React development
+server. The backend includes the Maven wrapper (`./mvnw`).
+
 ```bash
-cd backend  && cp .env.example .env && npm install && npm run dev   # :3001
-cd frontend && cp .env.example .env && npm install && npm run dev   # :5173
+cd backend  && cp .env.example .env && ./mvnw spring-boot:run          # :3001
+cd frontend && cp .env.example .env && npm install && npm run dev      # :5173
 ```
 
-`npm run generate-secrets`, `npm run hash-passcode` and, optionally,
-`npm run generate-recovery` fill in the blanks in `backend/.env`.
+The setup tools are built into the jar. Build it once with
+`./mvnw package -DskipTests`, then:
+
+```bash
+java -jar target/queuelite-api.jar generate-secrets     # SESSION_SECRET
+java -jar target/queuelite-api.jar hash-passcode        # STAFF_PASSCODE_HASH
+java -jar target/queuelite-api.jar generate-recovery    # optional break-glass code
+java -jar target/queuelite-api.jar test-whatsapp 9876543210
+```
+
+They fill in the blanks in `backend/.env`.
 `NOTIFIER=console` is the default and logs messages instead of sending them, so
 the whole app works before WhatsApp is configured.
 
@@ -385,35 +435,49 @@ Apply `backend/sql/schema.sql` to a fresh database, or the files in
 `select` reporting what it created; paste them into the Supabase SQL editor if
 you have no `psql`.
 
-Two things that have caught us before:
+One thing that has caught us before: **a `.env` change needs a restart.** It
+is read once at start-up. (The migrations still end with
+`notify pgrst, 'reload schema'`; the Java API reads Postgres directly and does
+not need it, but it keeps Supabase's own table editor and REST API current.)
 
-- **A `.env` change needs a manual restart.** `node --watch` only watches files
-  it `require`s, and `.env` is read by dotenv rather than required.
-- **A schema change needs `notify pgrst, 'reload schema'`.** PostgREST answers
-  from a cached copy of the schema, so a new column can exist in the database
-  while the API insists it does not. Every migration ends with it.
+#### Running with Docker
+
+`docker-compose.yml` runs the same image Render builds (API and React app
+together) against a local Postgres 16 that loads `backend/sql/schema.sql` on
+first start. It needs only Docker.
+
+```bash
+cp docker/app.env.example docker/app.env
+# Fill in SESSION_SECRET (generate-secrets) and STAFF_PASSCODE_HASH
+# (hash-passcode <passcode>), as above. Keep the single quotes: the hash
+# contains $, which Compose would otherwise expand.
+docker compose up --build        # http://localhost:8080
+```
+
+The staff desk is at `http://localhost:8080/staff/dev-eye-care`. Port 8080
+leaves 3001 and 5173 free for the dev servers. `APP_ENV` stays `development`
+here because production marks the session cookie Secure, which a browser drops
+on plain `http://localhost`. `docker compose down -v` wipes the database; the
+schema loads again on the next `up`.
 
 ---
 
 ## Operations
 
-**Clinic details** live in the `clinics` row, not in code. Editing it updates
+**Clinic details** live in the `clinics` row, not in code. Changes appear within a minute on
 the patient page, the board, the messages staff send and the bot's replies.
 
-**Adding or removing a Google account:** edit `STAFF_GOOGLE_EMAILS` on Render
-and redeploy. Removing an email stops new sign-ins at once, but a session
-already open lasts until it expires (`SESSION_TTL_HOURS`); rotate
-`SESSION_SECRET` as well to end it immediately.
-
-**Rotating the staff passcode:** `npm run hash-passcode`, update
+**Rotating the staff passcode:** `java -jar queuelite-api.jar hash-passcode`, update
 `STAFF_PASSCODE_HASH` on Render, redeploy. Rotating `SESSION_SECRET` too signs
 everyone out immediately.
 
 **Daily rhythm:** nothing to reset. Numbering restarts at IST midnight and
 yesterday's queue simply stops being today's.
 
-**Logs:** structured JSON via pino in Render's log tab. Patient names and phone
-numbers are redacted at the logger, so they never reach log storage. Each
+**Logs:** structured JSON (Logstash format) in Render's log tab when
+`APP_ENV=production`, readable lines locally. The API logs one line per request
+(method, path, status, time) and never a request body, cookie or phone number,
+so patient details never reach log storage. Each
 reminder pass logs how many were due and how many went out; every
 recovery-code attempt is logged at `warn`.
 
@@ -427,15 +491,17 @@ tap-to-send buttons.
 ## Testing
 
 ```bash
-cd backend  && npm test     # 137 tests, no database needed
+cd backend  && ./mvnw test  # 115 tests, starts its own Postgres
 cd frontend && npm test     # 31 tests
 cd frontend && npm run lint && npm run build
 ```
 
-The backend suite drives the real Express app against an in-memory Supabase.
-`backend/tests/helpers/fakeSupabase.js` mirrors the SQL in `sql/schema.sql`,
-including the unique index, so a change made to one and not the other fails a
-test rather than surprising you in production.
+The backend suite drives the real Spring Boot app over HTTP against a **real
+Postgres** (an embedded one the tests download and start themselves, so no
+Docker and no Supabase project is needed). It applies `sql/schema.sql` as is,
+unique index and all, so a change made to the SQL and not the code fails a test
+rather than surprising you in production. Only the clock, the WhatsApp sender
+and the background executor are swapped out.
 
 What the tests are actually protecting, most of it written after something went
 wrong:
@@ -444,8 +510,8 @@ wrong:
   restored and tracked
 - numbering restarts at 1 on a new day, and two entries landing together take
   different numbers
-- the API and the SQL agree on the clinic day either side of IST midnight
-- the same behaviour again against a database without the `token_day` column
+- the clinic day rolls over at IST midnight, not UTC midnight
+- the API verifies stored passcode hashes and signed session cookies
 - a hundred simultaneous trackers cost one database read
 - a WhatsApp outage does not cost a patient their notification
 - the board never returns a name or a phone number
@@ -460,15 +526,16 @@ wrong:
   edge as one caller, so these are global budgets sized for a full waiting
   room.
 - Only `FRONTEND_URL` (plus `ALLOWED_ORIGINS`) may call the API.
-- `helmet` sets HSTS, `nosniff` and frame protection.
+- The Spring Boot API sets HSTS, `nosniff`, frame protection and a content
+  security policy on responses.
 - The board and the tracker return positions, counts and times only, never a
   name or a phone number, because token numbers are guessable.
 - The CSV export escapes cells beginning `=`, `+`, `-` or `@`, which Excel and
   Sheets would otherwise execute as formulas.
 - `noindex` and a `robots.txt`: the tracker shows a patient's name to whoever
   holds the link, so none of this should be crawled.
-- The service role key belongs **only** in Render's environment. Never in the
-  repo, never in the frontend.
+- The database password belongs **only** in Render's environment. Never in
+  the repo, never in the frontend.
 
 ---
 
