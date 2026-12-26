@@ -127,7 +127,10 @@ public class QueueService {
     }
 
     public QueueState state(Clinic clinic, boolean fresh) {
-        List<Token> today = todayTokens(clinic.id(), fresh);
+        return describe(clinic, todayTokens(clinic.id(), fresh));
+    }
+
+    QueueState describe(Clinic clinic, List<Token> today) {
         QueueRules.Context context = QueueRules.context(today);
 
         // Only worth reading history while measuring is on and today cannot
@@ -155,8 +158,8 @@ public class QueueService {
      * path everything else uses so it is allocated against exactly the set the
      * queue will show. The unique index is the guarantee; the caller retries.
      */
-    public int nextTokenNumber(UUID clinicId) {
-        return todayTokens(clinicId, true).stream().mapToInt(Token::tokenNumber).max().orElse(0) + 1;
+    static int nextTokenNumber(List<Token> today) {
+        return today.stream().mapToInt(Token::tokenNumber).max().orElse(0) + 1;
     }
 
     public Optional<Token> nextWaiting(UUID clinicId) {

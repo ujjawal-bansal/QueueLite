@@ -127,8 +127,11 @@ frontend/src/
 ### Load, and why the snapshot exists
 
 A hundred open tracking pages polling every nine seconds is roughly 700
-requests a minute, and they all arrive from Vercel's edge as one caller. Two
+requests a minute, and they all arrive from Vercel's edge as one caller. Three
 things keep that flat:
+
+- The API shares the clinic listing for up to 60 seconds across callers.
+  Missing rows and failed reads are retried on the next request.
 
 - **Tracking pages poll on a schedule set by how close the patient is:** ten
   seconds at the front of the queue, two minutes forty back, nothing at all in
@@ -448,7 +451,7 @@ schema loads again on the next `up`.
 
 ## Operations
 
-**Clinic details** live in the `clinics` row, not in code. Editing it updates
+**Clinic details** live in the `clinics` row, not in code. Changes appear within a minute on
 the patient page, the board, the messages staff send and the bot's replies.
 
 **Rotating the staff passcode:** `java -jar queuelite-api.jar hash-passcode`, update

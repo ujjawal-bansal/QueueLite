@@ -4,6 +4,9 @@ import com.queuelite.config.AppConfig;
 import com.queuelite.exception.ApiException;
 import com.queuelite.model.Clinic;
 import com.queuelite.repository.ClinicRepository;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 
@@ -17,14 +20,37 @@ public class ClinicService {
     private final AppConfig config;
     private final ClinicRepository clinics;
 
-    public ClinicService(AppConfig config, ClinicRepository clinics) {
+    private final Clock clock;
+    private Clinic cached;
+    private Instant loadedAt;
+
+    public ClinicService(AppConfig config, ClinicRepository clinics, Clock clock) {
+        this.clock = clock;
         this.config = config;
         this.clinics = clinics;
     }
 
     /** Looks a clinic up by slug, without the single-clinic check. */
     public Optional<Clinic> find(String slug) {
-        return clinics.findBySlug(slug);
+        if (!config.clinicSlug().equals(slug)) {
+            return clinics.findBySlug(slug);
+        }
+        return configuredRow();
+    }
+
+    // Only the configured clinic is cached. Concurrent polls share the first
+    // successful load. Never keep a lookup failure or a missing row.
+    private synchronized Optional<Clinic> configuredRow() {
+        Instant now = clock.instant();
+        if (cached != null && !now.isBefore(loadedAt)
+                && now.isBefore(loadedAt.plus(Duration.ofMinutes(1)))) {
+            return Optional.of(cached);
+        }
+        cached = null;
+        Optional<Clinic> row = clinics.findBySlug(config.clinicSlug());
+        cached = row.orElse(null);
+        loadedAt = clock.instant();
+        return row;
     }
 
     /** The clinic a request names, or 404 when it is not the one this deployment serves. */

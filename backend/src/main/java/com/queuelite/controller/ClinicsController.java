@@ -229,7 +229,7 @@ public class ClinicsController {
         TokenService.IssuedToken issued = tokens.issue(clinic, name, phone);
         Token token = issued.token();
 
-        QueueState state = queue.state(clinic, true);
+        QueueState state = issued.state();
         int ahead = QueueRules.countPatientsAhead(state.tokens(), token);
         Instant readyAt = QueueRules.estimateReadyAt(ahead, state.minutesPerPatient(), queue.now());
 

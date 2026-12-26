@@ -6,6 +6,8 @@ import com.queuelite.model.QueueState;
 import com.queuelite.model.Token;
 import com.queuelite.repository.TokenRepository;
 import com.queuelite.service.notification.Notifier;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -37,7 +39,7 @@ public class TokenService {
     }
 
     /** A freshly issued token, and whether the patient was sent its link. */
-    public record IssuedToken(Token token, boolean notified) {}
+    public record IssuedToken(Token token, boolean notified, QueueState state) {}
 
     /**
      * Finds a token for its tracking page. Already in the snapshot the whole
@@ -59,10 +61,16 @@ public class TokenService {
         // between, so read again and take the next one. Five attempts covers
         // any realistic collision at one front desk.
         Token token = null;
+        List<Token> today = new ArrayList<>();
         for (int attempt = 0; token == null; attempt++) {
             try {
-                token = tokens.insert(clinic.id(), queue.nextTokenNumber(clinic.id()), name, phone,
-                        queue.today(), queue.now());
+                var day = queue.today();
+                today = new ArrayList<>(queue.todayTokens(clinic.id(), true));
+                if (!day.equals(queue.today())) {
+                    continue; // The read crossed midnight in the clinic.
+                }
+                token = tokens.insert(clinic.id(), QueueService.nextTokenNumber(today), name, phone,
+                        day, queue.now());
             } catch (DuplicateKeyException collision) {
                 if (attempt >= 4) {
                     throw ApiException.badRequest("Could not allocate a token number. Please try again.");
@@ -79,10 +87,15 @@ public class TokenService {
         // Someone joining an empty or nearly empty queue is immediately due
         // their reminder.
         reminders.runInBackground(clinic);
-        return new IssuedToken(token, notified);
+        // Only the response uses this local snapshot. Reminders still read fresh.
+        today.add(token);
+        return new IssuedToken(token, notified, queue.describe(clinic, List.copyOf(today)));
     }
 
     public Token callIn(Clinic clinic, UUID tokenId) {
+        if (tokens.findById(clinic.id(), tokenId).isEmpty()) {
+            throw ApiException.notFound("Token not found");
+        }
         Token token = callInById(clinic, tokenId);
 
         // Everyone behind just moved up one, which is what decides who is now
@@ -141,11 +154,8 @@ public class TokenService {
 
     /** Moves a token to in_progress, closing out whoever was being seen. */
     private Token callInById(Clinic clinic, UUID tokenId) {
-        // Confirm the token belongs to this clinic before closing anyone out, so
-        // a bad id cannot end the visit of whoever is currently being seen.
-        if (tokens.findById(clinic.id(), tokenId).isEmpty()) {
-            throw ApiException.notFound("Token not found");
-        }
+        // Explicit IDs were checked in callIn. Call Next already selected
+        // the token from this clinic's fresh queue.
 
         Token token = tokens.callIn(clinic.id(), tokenId, queue.today(), queue.now())
                 .filter(found -> Objects.nonNull(found.id()))

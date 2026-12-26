@@ -192,14 +192,17 @@ function StaffDashboard() {
       loadQueue()
     }, 0)
 
-    const intervalId = window.setInterval(() => {
-      loadQueue({ silent: true })
-    }, POLL_INTERVAL_MS)
+    const refreshVisibleDesk = () => {
+      if (document.visibilityState === 'visible') loadQueue({ silent: true })
+    }
+    const intervalId = window.setInterval(refreshVisibleDesk, POLL_INTERVAL_MS)
+    document.addEventListener('visibilitychange', refreshVisibleDesk)
 
     return () => {
       mountedRef.current = false
       window.clearTimeout(initialLoadId)
       window.clearInterval(intervalId)
+      document.removeEventListener('visibilitychange', refreshVisibleDesk)
       window.clearTimeout(successTimerRef.current)
       window.clearTimeout(undoTimerRef.current)
     }
