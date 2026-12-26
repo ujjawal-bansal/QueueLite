@@ -1,12 +1,13 @@
 # QueueLite
 
-Walk-in token queue for **Dev Eye Care**, Civil Lines, Moradabad
-(Dr. Sachin Dev). The front desk issues numbered tokens; patients follow their
-turn from a link, a public board, or by messaging the clinic on WhatsApp,
-instead of sitting in the waiting room.
+QueueLite manages the walk-in queue at **Dev Eye Care** in Moradabad.
+The front desk issues numbered tokens. Patients can check their position
+and estimated turn time on a phone, follow the waiting-room board or
+message the clinic on WhatsApp.
 
-Built for a hundred-patient day, which is a different problem from a
-ten-patient morning and is the reason behind most of what follows.
+The **Spring Boot** API handles token numbering, wait estimates and reminders.
+The React app gives staff, patients and the waiting room separate views of
+the same queue. PostgreSQL stores the queue and follow-up records.
 
 ```
 frontend/   React 19 + Vite                  ->  Vercel (or bundled into the API image)
@@ -14,11 +15,6 @@ backend/    Spring Boot 3.5 + Java 21        ->  Render (Docker)
             Supabase (Postgres, over JDBC)       data
             WhatsApp Cloud API                   notifications
 ```
-
-The backend was originally Express on Node 20. It was ported to Spring Boot
-with the same API, the same JSON shapes and the same database, so the React
-app did not change. Existing staff passcode hashes and signed-in sessions keep
-working across the switch; see [Moving from the Node API](#moving-from-the-node-api).
 
 ---
 
@@ -31,7 +27,6 @@ working across the switch; see [Moving from the Node API](#moving-from-the-node-
 - [Configuration](#configuration)
 - [WhatsApp](#whatsapp)
 - [Deploying](#deploying)
-- [Moving from the Node API](#moving-from-the-node-api)
 - [Operations](#operations)
 - [Testing](#testing)
 - [Security](#security)
@@ -158,9 +153,8 @@ live database proved unreliable. Now:
    guarantee. A duplicate is refused by the database rather than handed to a
    patient; the API retries on the collision a genuine race produces.
 
-The Java API expects migration 006 (`token_day`) to be in place. The Node API
-carried a fallback for databases without it; that gap is long closed on the
-live database, so the fallback was not carried over.
+On an existing database, apply migration 006 before starting the API. It adds
+`token_day` and the unique index that protects daily numbering.
 
 ### Reminders
 
@@ -295,7 +289,7 @@ list.
 | Setting | Default | What it does |
 |---|---|---|
 | `DATABASE_URL` | none | Supabase's Postgres connection string (URI or `jdbc:` form) |
-| `APP_ENV` | `development` | `production` turns on secure cookies and JSON logs (`NODE_ENV` is still read) |
+| `APP_ENV` | `development` | `production` turns on secure cookies and JSON logs (`NODE_ENV` is also supported) |
 | `CLINIC_SLUG` | `dev-eye-care` | the one clinic this deployment serves |
 | `FRONTEND_URL` | none | CORS allow-list *and* the base of every tracking link |
 | `AVG_CONSULT_MINUTES` | `15` | minutes per patient; every estimate is built from this |
@@ -398,7 +392,8 @@ migration 006 must already be applied.
 
 ### Working on it locally
 
-Needs Java 21 and Node 20+. Maven comes with the repo (`./mvnw`).
+Use Java 21 for the Spring Boot API and Node 20+ for the React development
+server. The backend includes the Maven wrapper (`./mvnw`).
 
 ```bash
 cd backend  && cp .env.example .env && ./mvnw spring-boot:run          # :3001
@@ -451,36 +446,6 @@ schema loads again on the next `up`.
 
 ---
 
-## Moving from the Node API
-
-The API surface is identical, so the React app, Vercel's rewrite and the
-GitHub keep-alive need no changes. On the Render service:
-
-1. **Runtime:** switch the service to Docker (or recreate it from the updated
-   `render.yaml` Blueprint).
-2. **Database:** add `DATABASE_URL` (Supabase's Session pooler URI).
-   `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are no longer read and can be
-   removed once the Java service is healthy.
-3. **Everything else stays:** `STAFF_PASSCODE_HASH`, `STAFF_RECOVERY_CODE_HASH`
-   and `SESSION_SECRET` are read exactly as before, so the desk's passcode and
-   its current sign-in survive the switch. `NODE_ENV=production` is still
-   honoured; `APP_ENV` is the new name.
-
-What changed underneath:
-
-- **Plain SQL over JDBC** instead of PostgREST. No more
-  `notify pgrst, 'reload schema'` dance before the API sees a new column.
-- **Call In is one transaction** in the API (close out whoever is being seen,
-  call in the next), and reminder claims are conditional `UPDATE`s. The
-  `call_in_token` and `claim_reminder` functions are no longer called; they can
-  stay in the database harmlessly.
-- **No `token_day` fallback** (see [Token numbering](#token-numbering)).
-- **Start-up** is about 3 seconds on a warm machine; a cold Render free-tier
-  wake-up takes a little longer than Node did, which the frontend's retry
-  window already covers.
-
----
-
 ## Operations
 
 **Clinic details** live in the `clinics` row, not in code. Editing it updates
@@ -530,7 +495,7 @@ wrong:
 - numbering restarts at 1 on a new day, and two entries landing together take
   different numbers
 - the clinic day rolls over at IST midnight, not UTC midnight
-- passcode hashes and session cookies made by the Node API still verify
+- the API verifies stored passcode hashes and signed session cookies
 - a hundred simultaneous trackers cost one database read
 - a WhatsApp outage does not cost a patient their notification
 - the board never returns a name or a phone number
@@ -545,8 +510,8 @@ wrong:
   edge as one caller, so these are global budgets sized for a full waiting
   room.
 - Only `FRONTEND_URL` (plus `ALLOWED_ORIGINS`) may call the API.
-- Every response carries the headers `helmet` used to set: HSTS, `nosniff`,
-  frame protection, a strict CSP and friends.
+- The Spring Boot API sets HSTS, `nosniff`, frame protection and a content
+  security policy on responses.
 - The board and the tracker return positions, counts and times only, never a
   name or a phone number, because token numbers are guessable.
 - The CSV export escapes cells beginning `=`, `+`, `-` or `@`, which Excel and
