@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import { getQueueToday } from '../api/queue'
-import Skeleton from '../components/Skeleton'
-import { formatToday } from '../lib/datetime'
+import StaffShell from '../components/StaffShell'
+import { Loading, Notice } from '../components/UI'
+import { Download } from 'lucide-react'
+import '../styles/records.css'
 import {
   consultMinutes,
   csvFilename,
@@ -84,8 +86,7 @@ function ReportPage() {
   }, [load])
 
   const tokens = useMemo(
-    () =>
-      [...(queue?.tokens || [])].sort((a, b) => a.token_number - b.token_number),
+    () => [...(queue?.tokens || [])].sort((a, b) => a.token_number - b.token_number),
     [queue],
   )
   const summary = useMemo(() => summariseDay(tokens), [tokens])
@@ -110,158 +111,142 @@ function ReportPage() {
   }
 
   return (
-    <main className="report-page">
-      <header className="clinic-header">
-        <div>
-          <h1>Today&apos;s Report</h1>
-          <p>{formatToday()}</p>
-        </div>
-        <div className="header-side">
-          <div className="header-actions">
-            <Link className="signout-button" to={`/staff/${slug}`}>
-              Back to Queue
-            </Link>
-          </div>
-        </div>
-      </header>
-
-      {loadError ? <p className="error-banner">{loadError}</p> : null}
-      {isLoading ? <Skeleton rows={5} /> : null}
-
-      {!isLoading ? (
+    <StaffShell title="Daily report" subtitle="Today’s visits and consultation times">
+      {loadError && <Notice retry={load}>{loadError}</Notice>}
+      {isLoading && <Loading>Loading today’s report…</Loading>}
+      {queue && (
         <>
-          <section className="queue-stats">
-            <div>
-              <p>Tokens</p>
-              <strong>{summary.total}</strong>
-            </div>
-            <div>
-              <p>Seen</p>
-              <strong>{summary.seen}</strong>
-            </div>
-            <div>
-              <p>No show</p>
-              <strong>{summary.noShow}</strong>
-            </div>
-            <div>
-              <p>Still open</p>
-              <strong>{summary.open}</strong>
-            </div>
-          </section>
+          <div className="panel report-summary">
+            <section className="queue-stats" aria-label="Visit counts">
+              <div>
+                <p>Tokens</p>
+                <strong>{summary.total}</strong>
+              </div>
+              <div>
+                <p>Seen</p>
+                <strong>{summary.seen}</strong>
+              </div>
+              <div>
+                <p>No show</p>
+                <strong>{summary.noShow}</strong>
+              </div>
+              <div>
+                <p>Still open</p>
+                <strong>{summary.open}</strong>
+              </div>
+            </section>
 
-          <section className="report-meta">
-            <div>
-              <p>Typical wait</p>
-              <strong>{formatMinutes(summary.medianWait)}</strong>
-            </div>
-            <div>
-              <p>Longest wait</p>
-              <strong>{formatMinutes(summary.longestWait)}</strong>
-            </div>
-            <div>
-              <p>With doctor</p>
-              <strong>{formatMinutes(summary.medianConsult)}</strong>
-            </div>
-            <div>
-              <p>In clinic</p>
-              <strong>{formatMinutes(summary.medianTimeInClinic)}</strong>
-            </div>
-            <div>
-              <p>First token</p>
-              <strong>{formatClock(summary.firstTokenAt) || '-'}</strong>
-            </div>
-            <div>
-              <p>Last token</p>
-              <strong>{formatClock(summary.lastTokenAt) || '-'}</strong>
-            </div>
-          </section>
-
-          <div className="report-controls">
-            <div className="report-filters" role="group" aria-label="Filter patients">
-              {FILTERS.map((option) => (
-                <button
-                  key={option.key}
-                  type="button"
-                  className={
-                    filter === option.key
-                      ? 'report-filter report-filter-active'
-                      : 'report-filter'
-                  }
-                  aria-pressed={filter === option.key}
-                  onClick={() => setFilter(option.key)}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              className="export-button"
-              onClick={handleExport}
-              disabled={tokens.length === 0}
-            >
-              Export CSV
-            </button>
+            <section className="report-meta" aria-label="Visit times">
+              <div>
+                <p>Typical wait</p>
+                <strong>{formatMinutes(summary.medianWait)}</strong>
+              </div>
+              <div>
+                <p>Longest wait</p>
+                <strong>{formatMinutes(summary.longestWait)}</strong>
+              </div>
+              <div>
+                <p>Median consult</p>
+                <strong>{formatMinutes(summary.medianConsult)}</strong>
+              </div>
+              <div>
+                <p>Median in clinic</p>
+                <strong>{formatMinutes(summary.medianTimeInClinic)}</strong>
+              </div>
+              <div>
+                <p>First token</p>
+                <strong>{formatClock(summary.firstTokenAt) || '-'}</strong>
+              </div>
+              <div>
+                <p>Last token</p>
+                <strong>{formatClock(summary.lastTokenAt) || '-'}</strong>
+              </div>
+            </section>
           </div>
+          <section className="panel report-register" aria-label="Visit register">
+            <div className="report-controls">
+              <div className="tabs" role="group" aria-label="Filter patients">
+                {FILTERS.map((option) => (
+                  <button
+                    key={option.key}
+                    type="button"
+                    className={
+                      filter === option.key
+                        ? 'report-filter report-filter-active'
+                        : 'report-filter'
+                    }
+                    aria-pressed={filter === option.key}
+                    onClick={() => setFilter(option.key)}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
 
-          {visible.length === 0 ? (
-            <p className="empty-state">
-              {tokens.length === 0
-                ? 'No tokens issued today'
-                : 'No patients in this group'}
-            </p>
-          ) : (
-            <ul className="report-list">
-              {visible.map((token) => (
-                <li key={token.id} className={`report-row status-${token.status}`}>
-                  <div className="report-row-main">
-                    <strong>#{token.token_number}</strong>
-                    <div className="report-row-who">
-                      <span className="report-name">{token.patient_name}</span>
-                      {/* Tappable: at end of day this is how staff follow up
+              <button
+                type="button"
+                className="export-button"
+                onClick={handleExport}
+                disabled={tokens.length === 0}
+              >
+                <Download />
+                Export all as CSV
+              </button>
+            </div>
+
+            {visible.length === 0 ? (
+              <p className="empty-state">
+                {tokens.length === 0 ? 'No tokens issued today' : 'No patients in this group'}
+              </p>
+            ) : (
+              <ul className="report-list" aria-label="Patients">
+                {visible.map((token) => (
+                  <li key={token.id} className={`report-row status-${token.status}`}>
+                    <div className="report-row-main">
+                      <strong>#{token.token_number}</strong>
+                      <div className="report-row-who">
+                        <span className="report-name">{token.patient_name}</span>
+                        {/* Tappable: at end of day this is how staff follow up
                           with someone who did not turn up. */}
-                      <a
-                        className="report-phone"
-                        href={`tel:+91${token.patient_phone}`}
-                      >
-                        {token.patient_phone}
-                      </a>
+                        <a className="report-phone" href={`tel:+91${token.patient_phone}`}>
+                          {token.patient_phone}
+                        </a>
+                      </div>
+                      <span className={`status-pill status-pill-${token.status}`}>
+                        {statusLabel(token.status)}
+                      </span>
                     </div>
-                    <span className={`status-pill status-pill-${token.status}`}>
-                      {statusLabel(token.status)}
-                    </span>
-                  </div>
 
-                  <dl className="report-row-times">
-                    <div>
-                      <dt>Issued</dt>
-                      <dd>{formatClock(token.created_at) || '-'}</dd>
-                    </div>
-                    <div>
-                      <dt>Called</dt>
-                      <dd>{formatClock(token.called_in_at) || '-'}</dd>
-                    </div>
-                    <div>
-                      <dt>Waited</dt>
-                      <dd>{formatMinutes(waitedMinutes(token))}</dd>
-                    </div>
-                    <div>
-                      <dt>With doctor</dt>
-                      <dd>{formatMinutes(consultMinutes(token))}</dd>
-                    </div>
-                  </dl>
-                </li>
-              ))}
-            </ul>
-          )}
+                    <dl className="report-row-times">
+                      <div>
+                        <dt>Issued</dt>
+                        <dd>{formatClock(token.created_at) || '-'}</dd>
+                      </div>
+                      <div>
+                        <dt>Called</dt>
+                        <dd>{formatClock(token.called_in_at) || '-'}</dd>
+                      </div>
+                      <div>
+                        <dt>Waited</dt>
+                        <dd>{formatMinutes(waitedMinutes(token))}</dd>
+                      </div>
+                      <div>
+                        <dt>With doctor</dt>
+                        <dd>{formatMinutes(consultMinutes(token))}</dd>
+                      </div>
+                    </dl>
+                  </li>
+                ))}
+              </ul>
+            )}
 
-          <p className="dashboard-footer">
-            Showing {visible.length} of {tokens.length} tokens issued today.
-          </p>
+            <p className="dashboard-footer" role="status">
+              Showing {visible.length} of {tokens.length} tokens issued today.
+            </p>
+          </section>
         </>
-      ) : null}
-    </main>
+      )}
+    </StaffShell>
   )
 }
 

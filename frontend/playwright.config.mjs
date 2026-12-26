@@ -1,0 +1,18 @@
+import { defineConfig } from '@playwright/test'
+
+export default defineConfig({
+  timeout: 30000,
+  testDir: './tests/browser',
+  outputDir: './test-results',
+  use: {
+    baseURL: 'http://127.0.0.1:4178',
+    launchOptions: { executablePath: process.env.CHROMIUM_PATH || undefined },
+    serviceWorkers: 'block',
+    timezoneId: 'Asia/Kolkata',
+  },
+  webServer: {
+    env: { VITE_API_BASE_URL: '' },
+    command: 'npm run build && npm run preview -- --host 127.0.0.1 --port 4178 --strictPort',
+    url: 'http://127.0.0.1:4178',
+  },
+})

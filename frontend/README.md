@@ -14,3 +14,5 @@ npm run build
 Layout: `src/pages` holds one component per route, `src/components` the shared
 UI pieces, `src/api/queue.js` every call to the backend, and `src/lib` the pure
 logic the pages share.
+
+See the [frontend redesign notes](docs/redesign.md) for comparison screenshots, design decisions, bundle measurements and isolated browser tests.

@@ -1,8 +1,8 @@
 /**
  * Merging a queue in the browser.
  *
- * The dashboard applies each staff action optimistically so the desk sees it
- * land instantly, then reconciles with the server's answer. That means the same
+ * The dashboard previews some changes while it waits for the clinic to
+ * respond, then reconciles with the server's answer. That means the same
  * change arrives more than once, by more than one route, and these helpers are
  * what keep the counts honest when it does.
  */
@@ -139,4 +139,29 @@ export function compareQueueOrder(a, b) {
 
 export function waitingInOrder(tokens = []) {
   return tokens.filter((token) => token.status === 'waiting').sort(compareQueueOrder)
+}
+
+// Compare only the details that matter for the action. A new patient at
+// the end of the line should never interrupt the current consultation.
+export function visitUnchanged(tokens, expected) {
+  const latest = tokens.find((token) => token.id === expected.id)
+  if (!latest) return false
+  return [
+    'status',
+    'called_in_at',
+    'completed_at',
+    'follow_up_due_on',
+    'follow_up_status',
+    'follow_up_note',
+  ].every((key) => (latest[key] ?? null) === (expected[key] ?? null))
+}
+
+export function sameCall(tokens, active, next) {
+  const current = tokens.find((token) => token.status === 'in_progress')
+  return (
+    current?.id === active?.id &&
+    (!active || visitUnchanged(tokens, active)) &&
+    !!next &&
+    waitingInOrder(tokens)[0]?.id === next.id
+  )
 }
