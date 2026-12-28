@@ -2,7 +2,8 @@
 
 > **OPD automation branch · awaiting review.** See the [engineering report](docs/opd/README.md),
 > [synthetic evaluation](docs/opd/EVALUATION.md) and [pilot and rollback plan](docs/opd/PILOT.md).
-> Requires schema 007 and a coordinated client and server release. Live links below refer to the existing release.
+> Requires schema 007 and a coordinated client and server release. Opt-in [individual staff access](docs/opd/STAFF.md)
+> also requires migration 008. Live links below refer to the existing release.
 
 Walk-in token queue for **Dev Eye Care**, Civil Lines, Moradabad
 (Dr. Sachin Dev). The front desk issues numbered tokens; patients follow their
@@ -259,7 +260,13 @@ leave the clinic with nobody marked as seen.
 
 ### Auth
 
-One shared clinic passcode, exchanged for a signed JWT in an **httpOnly**
+**Named mode** adds an individual manager, reception accounts, revocable
+sessions, an idle lock and activity history. See the [permissions and setup guide](docs/opd/STAFF.md).
+Named mode disables shared sign-in, old JWTs and the recovery code. Only the
+manager can open or close registration, manage staff, view the report or
+request the built-in CSV export.
+
+**Shared mode** is the compatibility default. It exchanges the clinic passcode for a signed JWT in an **httpOnly**
 cookie (`ql_session`, 12h). The passcode is stored only as a scrypt hash.
 
 If the desk forgets it, `STAFF_RECOVERY_CODE_HASH` enables a break-glass
@@ -289,9 +296,11 @@ list.
 | `OPD_DAILY_LIMIT` | `0` | max total tokens per IST day, zero disables this cap |
 | `USE_MEASURED_PACE` | `false` | override that with today's measured pace |
 | `REMINDER_LEAD_PATIENTS` | `3` | how far ahead the "heading over" message goes; `0` disables |
-| `SESSION_TTL_HOURS` | `12` | how long a staff sign-in lasts |
+| `SESSION_TTL_HOURS` | `12` | maximum session duration in hours. Named sessions also expire after 15 idle minutes |
+| `STAFF_ACCESS_MODE` | `shared` | use `named` for individual accounts after migration 008 |
+| `STAFF_MANAGER_ID` and `STAFF_MANAGER_HASH` | unset | required in named mode only. Generate the hash with the interactive `hash-manager` command |
 | `NOTIFIER` | `console` | `console` logs messages, `whatsapp` sends them |
-| `STAFF_RECOVERY_CODE_HASH` | unset | unset means no break-glass sign-in exists |
+| `STAFF_RECOVERY_CODE_HASH` | unset | optional recovery in shared mode only |
 
 The server refuses to start on a malformed value and names it, rather than
 failing later at the moment somebody needs it.
@@ -406,7 +415,7 @@ They fill in the blanks in `backend/.env`.
 `NOTIFIER=console` is the default and logs messages instead of sending them, so
 the whole app works before WhatsApp is configured.
 
-Apply `backend/sql/schema.sql` to a fresh test database, or run migrations through 007 in order for an existing copy. Restart after editing the environment.
+Apply `backend/sql/schema.sql` to a fresh test database, or run migrations through 007 in order for an existing copy. Add 008 for named access. Restart after editing the environment.
 
 #### Running with Docker
 

@@ -1,6 +1,6 @@
 # QueueLite · OPD automation engineering report
 
-**14 December 2026 · Review build** · [Progress and handover](PROGRESS.md) · [Experiments and reproduction](EVALUATION.md) · [Costs, pilot and rollback](PILOT.md)
+**14 December 2026 · Review build** · [Progress and handover](PROGRESS.md) · [Staff accounts](STAFF.md) · [Experiments and reproduction](EVALUATION.md) · [Costs, pilot and rollback](PILOT.md)
 
 A person can now check whether the trip fits before giving their name or phone number, register at home through a private invitation, see a changing time range, plan the journey and check in at reception. The doctor can keep seeing people already present. In a busy synthetic day, average time waiting inside fell by 18.64 minutes. Capacity remained close to 78 completions per eight hours. The next decision is whether a clinic can make remote arrivals reliable enough without adding more work at reception.
 
@@ -32,8 +32,11 @@ The reviewed code is React 19 with Vite, a Java 21 Spring Boot application and J
 | A slow day, an interruption and full intake needed separate staff responses. | Timed call pause, explicit resume, today-only intake closure and atomic daily quotas. | A pause preserves the current consultation. Closing intake allows work already accepted to finish. There is no bulk cancellation or mass alert. |
 | Phone-based replies could be ambiguous. Holding a ticket link exposed unnecessary information. | Require one opted-in active phone match for a personalized inbound reply. Mute automation from the ticket. Reduce identifying fields and log route templates. | Test notifier only. Review logs beyond the application and manual sharing before any pilot. |
 | A follow-up could be written after an incompatible visit change. | Scope the update by clinic and enforce the visit condition in SQL. | The existing staff follow-up register remains manual. A due date reserves no future place. |
+| Multiple desks could act under one shared passcode. Revoking just one operator was impossible. | [Individual staff access](STAFF.md) adds a named manager, revocable reception sessions and action history. | Optional in this release. The clinic still needs to restrict physical access, review audit coverage and agree retention. |
 
 ## The two workflows
+
+**At shift change.** With named access enabled, each operator signs in under their own ID. The manager can set up or revoke reception accounts and check recent actions in **Team**. Pausing calls is available at reception. Closing registration, selecting a specific waiting token via the API and requesting a CSV require a manager.
 
 **At reception.** Register a walk-in with a name and ten-digit mobile, record an automatic messaging choice when available, and give a token number or private QR. A staff member can give the number verbally or on paper. People without a usable phone still need the clinic's assisted fallback. A desk registration records arrival immediately. For someone at home, select **Invite patient** and share the individual QR or link privately. The patient enters the two fields. Verify the name and mobile suffix on arrival, then select **Check in**. A cancellation is confirmed and irreversible in this interface.
 
@@ -54,6 +57,8 @@ The [second synthetic comparison](EVALUATION.md#travel-check-and-alternatives) f
 ![Staff view with separate expected arrivals and waiting patients](reception.png)
 
 ![Synthetic day report with arrival metrics and their denominators](report.png)
+
+![Manager reviewing a synthetic account and recent desk activity](staff.png)
 
 ## Architecture and data flow
 
@@ -149,7 +154,9 @@ Paths here follow `/api/clinics/{slug}`. [ClinicsController](../../backend/src/m
 | `GET /board` and `GET /tokens/{id}` | Public numeric lookup and private visit tracker. Eligible forecasts have `as_of`, `earliest_ready_at`, `estimated_ready_at`, `latest_ready_at`, `missed_window`, `paused_until` and `estimate_after_closing`. |
 | `POST /tokens/{id}/mute` | Holder of today's private link may disable automated updates. The link cannot enable them. |
 
-A 409 means the requested transition or registration is incompatible with current state. Refresh and reconcile before retrying. The API still accepts legacy empty call-next requests and optional revisions. Those clients lack the updated desk's stale-intent check. Staff-only explicit call-in selects a particular eligible waiting patient. Review its use and retire unguarded clients before adding independent desks.
+A 409 means the requested transition or registration is incompatible with current state. Refresh and reconcile before retrying. Shared mode still accepts legacy empty call-next requests and optional revisions. Named mode requires versions for call-next and visit changes. The explicit call-in API can select a particular waiting patient. Named mode limits that override to the manager and records the target. Review its use before a pilot.
+
+[Migration 008](../../backend/sql/migrations/008_staff.sql) adds clinic-scoped reception accounts, revocable sessions and a history of selected actions. [Staff access](STAFF.md) describes the authentication, manager endpoints, activation race, session lifetime, rollout and rollback. It adds a database lookup to protected requests and uses the existing database and scrypt support.
 
 The schema adds `policy_version`, `closed_on` and `paused_until` to clinics. Visits gain `remote`, `checked_in_at`, `passed_at_check_in`, `registration_key`, `revision` and `notify_allowed`. A partial uniqueness constraint limits active consultations to one per clinic and day. Another prevents duplicate request keys in a clinic. Existing patients get no inferred messaging consent or historical arrival timestamp. Remote reservations must be checked in before becoming callable. The invitation table stores a SHA-256 digest, clinic, expiry and redeemed ticket reference. PostgreSQL row-level security is enabled on that table with no anonymous access policy. The server needs an authorized database role.
 
@@ -160,13 +167,15 @@ The schema adds `policy_version`, `closed_on` and `paused_until` to clinics. Vis
 | Private QR | Code stays in the URL fragment until submitted in a request body. It can still be copied or photographed. Expired records are removed on subsequent invitation creation. |
 | Patient page | A ticket ID works like a key. It exposes status and timing and can show the first name on an active same-day visit. It never returns the mobile. Older ticket metadata remains readable to a link holder. |
 | Board | Token numbers, counts, clinic contact details and timing. The numeric lookup reveals visit state. No patient name, patient phone or private link. |
-| Desk and report | Authenticated staff retain access to names, contact details, follow-ups and identifiable CSV files. Counts distinguish missing arrival evidence from zero minutes. The new nullable arrival outcome is captured atomically at check-in, excluded from public views and included in the staff CSV. It records if a later number had already been called according to queue state at check-in. |
+| Desk and report | Both roles can see names, contact details and follow-ups. Named mode restricts the daily report and built-in CSV to the manager. Shared mode still allows signed-in staff to export. Counts distinguish missing arrival evidence from zero minutes. The new nullable arrival outcome is captured atomically at check-in, excluded from public views and included in the staff CSV. It records if a later number had already been called according to queue state at check-in. |
 | Travel and analytics | Journey and buffer stay on the device. The browser computes daily aggregates using the staff response. No GPS, external routing provider, symptom collection or model inference. |
 | Notifications | New desk registrations require opt-in for automation. The patient can mute future updates. Remote visits remain opted out. A reminder rechecks status, revision, consent and pause when claiming. A message already in flight may arrive after a mute. |
 
 The browser requests notification permission only on demand for its visible-page reminder. On phones without compatible support, keep the ticket open or call reception. Current automated WhatsApp delivery is best effort. A failed position reminder can retry on later activity. A claimed send interrupted by a crash may be lost. A timeout can mask delivery. A lapsed pause has no scheduled reminder job. The inbound bot still uses a point estimate and a 30-minute closing allowance in some replies. Align that wording with the tracker before enabling it for the pilot. Manual messaging, CSV downloads and shared devices need separate staff procedures.
 
 ## Interview guide
+
+**Why store sessions in a database?** When someone leaves the team, the manager can invalidate that person's sessions while everyone else keeps working. The API checks a session again in the same transaction as a queue change. If revocation already committed or the history insert fails, the change rolls back. This buys a clear ordering between a desk action and revocation at the cost of a database lookup.
 
 **Why split reservation from waiting?** A token identifies a visit. Presence determines who can be called. Keeping those facts separate means a patient can follow the queue from home without leaving the doctor idle.
 
