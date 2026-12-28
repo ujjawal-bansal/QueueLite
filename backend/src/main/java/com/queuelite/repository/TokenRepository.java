@@ -26,26 +26,29 @@ import org.springframework.transaction.annotation.Transactional;
 @Repository
 public class TokenRepository {
 
-    static final RowMapper<Token> TOKEN = (rs, row) -> new Token(
-            rs.getObject("id", UUID.class),
-            rs.getObject("clinic_id", UUID.class),
-            rs.getInt("token_number"),
-            rs.getString("patient_name"),
-            rs.getString("patient_phone"),
-            rs.getString("status"),
-            timestamp(rs, "created_at"),
-            rs.getObject("token_day", LocalDate.class),
-            timestamp(rs, "called_in_at"),
-            timestamp(rs, "completed_at"),
-            rs.getBigDecimal("queue_position"),
-            rs.getObject("follow_up_due_on", LocalDate.class),
-            rs.getString("follow_up_note"),
-            rs.getString("follow_up_status"),
-            timestamp(rs, "heads_up_sent_at"),
-            timestamp(rs, "turn_notified_at"),
-            rs.getInt("revision"), rs.getBoolean("remote"),
-            timestamp(rs, "checked_in_at"), rs.getBoolean("notify_allowed"),
-            rs.getObject("passed_at_check_in", Boolean.class));
+    static final RowMapper<Token> TOKEN = (rs, row) -> {
+        boolean opd = RowColumns.contains(rs, "revision");
+        return new Token(
+                rs.getObject("id", UUID.class),
+                rs.getObject("clinic_id", UUID.class),
+                rs.getInt("token_number"),
+                rs.getString("patient_name"),
+                rs.getString("patient_phone"),
+                rs.getString("status"),
+                timestamp(rs, "created_at"),
+                rs.getObject("token_day", LocalDate.class),
+                timestamp(rs, "called_in_at"),
+                timestamp(rs, "completed_at"),
+                rs.getBigDecimal("queue_position"),
+                rs.getObject("follow_up_due_on", LocalDate.class),
+                rs.getString("follow_up_note"),
+                rs.getString("follow_up_status"),
+                timestamp(rs, "heads_up_sent_at"),
+                timestamp(rs, "turn_notified_at"),
+                opd ? rs.getInt("revision") : 0, opd && rs.getBoolean("remote"),
+                opd ? timestamp(rs, "checked_in_at") : null, opd && rs.getBoolean("notify_allowed"),
+                opd ? rs.getObject("passed_at_check_in", Boolean.class) : null);
+    };
 
     private final JdbcClient jdbc;
     /** How many times today's queue was read from the database; the tests watch it. */

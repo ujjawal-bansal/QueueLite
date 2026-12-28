@@ -80,7 +80,7 @@ function PatientPage() {
           language,
           windowLabel(status) || formatClock(status.estimated_ready_at),
         )
-  const stale = Boolean(loadError || (token && retrying))
+  const stale = Boolean(loadError || status?.queue_read_only || (token && retrying))
   return (
     <main className="patient-page" lang={language}>
       <header>
@@ -101,7 +101,9 @@ function PatientPage() {
           retry={retrying || isLoading || loadError === 'offline' ? null : recheck}
         >
           {token
-            ? `${t.stale} ${t.updated(formatClock(updated))}`
+            ? status.queue_read_only
+              ? t.stale
+              : `${t.stale} ${t.updated(formatClock(updated))}`
             : loadError === 404
               ? t.missing
               : t.offline}

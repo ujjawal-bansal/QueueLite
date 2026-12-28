@@ -233,7 +233,13 @@ The routes below use `/api` as their prefix. Replace `:slug` with the configured
 1. **Database.** Use a fresh schema or upgrade an existing database through migration 007, then 008 for named mode. Follow the [rehearsal and rollback plan](docs/opd/PILOT.md) before a coordinated release. Spring Boot does not run the SQL migrations automatically.
 2. **API.** Build the root [Dockerfile](Dockerfile) or use the [Render Blueprint](render.yaml). Set the database URL, staff credentials and public frontend origin. The Blueprint selects WhatsApp, so switch to `console` if you are deploying without messaging credentials.
 3. **Frontend.** Serve the bundled UI from the API image or deploy `frontend/` to Vercel. For a separate deployment, update the API destination in [vercel.json](frontend/vercel.json) to your own backend before testing. The checked-in rewrite points to the live clinic.
-4. **Verify.** Open `/api/health` on your API host, then `/board/:slug` on your frontend. The [health endpoint](https://queuelite-api.onrender.com/api/health) checks that the API is running. Loading the board also exercises the database read.
+4. **Verify.** Check [API health](https://queuelite-api.onrender.com/api/health), then open `/api/clinic` and `/api/clinics/:slug/board` through the frontend host. Health checks the process alone. Confirm the expected listing, a successful board read and `queue_read_only: false` before accepting patients.
+
+### If the API is deployed before migration 007
+
+On a database at 006, the homepage still shows the clinic's saved contact details, hours and links. The board and private tickets show the last recorded state without advising patients to travel. The desk and follow-ups are read only. The API refuses queue changes and invitation previews with HTTP 503 until the database can enforce visit revisions, registration keys and messaging consent.
+
+Use the [release runbook](docs/opd/PILOT.md#release-and-rollback-runbook) for the authorized upgrade. Refresh the board and desk afterward. The API detects the new columns on the next live lookup. This fallback covers a complete 006 schema. For a missing clinic, an inaccessible database or a partial manual migration, check the API logs and configuration. The service never substitutes a sample listing or runs migrations automatically.
 
 ### Operating the clinic
 

@@ -307,3 +307,36 @@ test('clearing a result keeps the board cadence and never revives an old lookup'
   await expect(lookup(page)).toContainText('#46')
   expect(state.calls).toHaveLength(4)
 })
+
+test('clinic server errors do not blame the connection and retry restores both entry points', async ({ page }) => {
+  const state = await mockClinic(page, { fail: 'clinic' })
+  await page.goto('/')
+  await expect(page.getByRole('alert')).toContainText('Clinic information is temporarily unavailable')
+  await expect(page.getByRole('alert')).not.toContainText('connection')
+  state.fail = null
+  await button(page, 'Try again').click()
+  await expect(page.getByText('Dev Eye Care', { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Staff sign in' })).toHaveAttribute('href', '/staff/demo')
+  await page.getByRole('link', { name: 'Open queue board' }).click()
+  await expect(figure(page)).toHaveText('#42')
+})
+
+test('read-only queues keep the last call visible without sending patients to the doctor', async ({ page }) => {
+  const state = await open(page, board, { readOnly: true })
+  await expect(page.getByRole('alert')).toContainText('Queue updates are paused')
+  await expect(page.getByRole('heading', { name: 'Last shown' })).toBeVisible()
+  await expect(page.getByText(/Please go in/)).toHaveCount(0)
+  await field(page).fill('45')
+  await expect(button(page, 'Check')).toBeDisabled()
+  state.readOnly = false
+  await poll(page)
+  await expect(page.getByText('Live board')).toBeVisible()
+  await expect(button(page, 'Check')).toBeEnabled()
+})
+
+test('maintenance keeps private tickets readable without travel advice', async ({ page }) => {
+  await open(page, tracker, { readOnly: true })
+  await expect(page.getByRole('alert')).toContainText('Last known token')
+  await expect(page.locator('.facts')).toHaveCount(0)
+  await expect(page.locator('.my-token')).toContainText('#45')
+})

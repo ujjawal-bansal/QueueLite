@@ -3,6 +3,7 @@ export const boardMessages = {
   en: {
     language: 'हिन्दी',
     live: 'Live board',
+    maintenance: 'Queue updates are paused. Please check with reception.',
     closed: 'Registration closed',
     pause: (time) => 'Calls paused until ' + time,
     reserved: 'Check in at reception',
@@ -50,6 +51,7 @@ export const boardMessages = {
   hi: {
     language: 'English',
     live: 'लाइव',
+    maintenance: 'कतार की जानकारी अभी अपडेट नहीं हो रही है। कृपया रिसेप्शन पर पूछें।',
     closed: 'पंजीकरण बंद है',
     pause: (time) => time + ' तक विराम है',
     reserved: 'काउंटर पर टोकन दिखाएँ',

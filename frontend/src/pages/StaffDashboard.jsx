@@ -266,6 +266,7 @@ function StaffDashboard() {
       if (!mountedRef.current) return null
       setQueue(latest)
       setLoadError('')
+      if (latest.queue_read_only) return null
       if (document.visibilityState === 'hidden') {
         reportFailure(
           'The desk was hidden. No change was sent. Review the queue and try again.',
@@ -571,7 +572,7 @@ function StaffDashboard() {
     await changeVisit(token, 'restore')
   }
 
-  const busy = Boolean(pendingTokenId) || isAdding
+  const busy = Boolean(pendingTokenId || queue?.queue_read_only) || isAdding
   function skipFollowUp() {
     setFollowUpFor(null)
     setFollowUpError('')
@@ -596,11 +597,11 @@ function StaffDashboard() {
     <StaffShell
       title={<Identity name={clinic.name} doctor={clinic.doctor} />}
       status={
-        <span className={loadError || retryState.retrying ? 'badge warning' : 'badge'}>
+        <span className={loadError || retryState.retrying || queue?.queue_read_only ? 'badge warning' : 'badge'}>
           {loadError || retryState.retrying
             ? 'Reconnecting'
             : queue
-              ? 'Live queue'
+              ? queue.queue_read_only ? 'Read only' : 'Live queue'
               : 'Connecting'}
         </span>
       }
@@ -620,13 +621,16 @@ function StaffDashboard() {
           {loadError}
         </Notice>
       )}
+      {queue?.queue_read_only && (
+        <Notice>Queue updates are paused. Ask the administrator to complete database migration 007.</Notice>
+      )}
       {actionError && <Notice>{actionError}</Notice>}
       {isLoading && !queue && <Loading>Loading today’s queue…</Loading>}
       {queue && (
         <div className="desk-grid">
           <div className="desk-top">
             <Consultation
-              paused={!!queue.paused_until}
+              paused={queue.queue_read_only || !!queue.paused_until}
               active={servingToken}
               next={nextToken}
               onAction={changeVisit}
@@ -659,6 +663,7 @@ function StaffDashboard() {
               busy={busy || !!queue.registration_closed}
               messaging={queue.messaging_enabled}
               adding={isAdding}
+              readOnly={queue.queue_read_only}
               update={updateFormField}
               onSubmit={handleAddPatient}
               recovery={

@@ -40,7 +40,11 @@ function HomePage() {
       })
       .catch((error) => {
         if (mountedRef.current) {
-          setLoadError(error.message)
+          setLoadError(
+            error.status === 0
+              ? 'Couldn’t reach the clinic. Check your connection and try again.'
+              : 'Clinic information is temporarily unavailable. Please try again shortly.',
+          )
         }
       })
       .finally(() => {
@@ -71,9 +75,7 @@ function HomePage() {
       <main>
         {isLoading && <Loading>Opening the clinic…</Loading>}
         {loadError && (
-          <Notice retry={() => window.location.reload()}>
-            Couldn’t load clinic information. Check your connection.
-          </Notice>
+          <Notice retry={() => window.location.reload()}>{loadError}</Notice>
         )}
         {clinic && (
           <div className="home-ticket panel">

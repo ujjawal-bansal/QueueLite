@@ -97,6 +97,7 @@ export async function mockClinic(page, options = {}) {
       )
     const current = tokens.find((t) => t.status === 'in_progress')
     const stats = {
+      queue_read_only: state.readOnly,
       clinic,
       current_token_number: current?.token_number ?? null,
       waiting_count: waiting.length,
@@ -150,7 +151,7 @@ export async function mockClinic(page, options = {}) {
         auto_reminders: true,
         reminder_lead_patients: 3,
       })
-    if (path === 'follow-ups') return ok({ follow_ups: visits })
+    if (path === 'follow-ups') return ok({ follow_ups: visits, queue_read_only: state.readOnly })
     if (path === 'call-next' && method === 'POST' && waiting[0]) {
       if (current) current.status = 'done'
       return ok(Object.assign(waiting[0], { status: 'in_progress' }))

@@ -20,7 +20,12 @@ public record Clinic(
         String opensAt,
         String closesAt,
         Integer avgConsultMinutes,
-        Instant pausedUntil, LocalDate closedOn, int policyVersion) {
+        Instant pausedUntil, LocalDate closedOn, Integer policyVersion) {
+
+    /** Migration 007 installs this non-null version atomically with the queue write safeguards. */
+    public boolean queueReadOnly() {
+        return policyVersion == null;
+    }
 
     public Clinic(UUID id, String name, String slug, String doctorName, String address, String phone,
                   String mapsUrl, String opensAt, String closesAt, Integer avgConsultMinutes) {

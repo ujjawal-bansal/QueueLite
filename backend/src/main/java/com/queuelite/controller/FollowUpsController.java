@@ -3,6 +3,7 @@ package com.queuelite.controller;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.queuelite.dto.ApiResponse;
 import com.queuelite.exception.ApiException;
+import com.queuelite.model.Clinic;
 import com.queuelite.model.FollowUp;
 import com.queuelite.security.RateLimited;
 import com.queuelite.security.RateLimiter.Budget;
@@ -68,9 +69,10 @@ public class FollowUpsController {
 
     @GetMapping("/follow-ups")
     @StaffOnly
-    public ApiResponse<Map<String, List<FollowUp>>> list(@PathVariable String slug) {
-        List<FollowUp> open = followUps.listOpen(clinics.resolve(slug));
-        return ApiResponse.ok(Map.of("follow_ups", open));
+    public ApiResponse<Map<String, Object>> list(@PathVariable String slug) {
+        Clinic clinic = clinics.resolve(slug);
+        List<FollowUp> open = followUps.listOpen(clinic);
+        return ApiResponse.ok(Map.of("follow_ups", open, "queue_read_only", clinic.queueReadOnly()));
     }
 
     @PatchMapping("/follow-ups/{followUpId}/done")

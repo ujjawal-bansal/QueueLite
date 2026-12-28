@@ -11,20 +11,24 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class ClinicRepository {
 
-    private static final RowMapper<Clinic> CLINIC = (rs, row) -> new Clinic(
-            rs.getObject("id", UUID.class),
-            rs.getString("name"),
-            rs.getString("slug"),
-            rs.getString("doctor_name"),
-            rs.getString("address"),
-            rs.getString("phone"),
-            rs.getString("maps_url"),
-            rs.getString("opens_at"),
-            rs.getString("closes_at"),
-            (Integer) rs.getObject("avg_consult_minutes"),
-            rs.getTimestamp("paused_until") == null ? null : rs.getTimestamp("paused_until").toInstant(),
-            rs.getObject("closed_on", java.time.LocalDate.class),
-            rs.getInt("policy_version"));
+    private static final RowMapper<Clinic> CLINIC = (rs, row) -> {
+        boolean opd = RowColumns.contains(rs, "policy_version");
+        var pause = opd ? rs.getTimestamp("paused_until") : null;
+        return new Clinic(
+                rs.getObject("id", UUID.class),
+                rs.getString("name"),
+                rs.getString("slug"),
+                rs.getString("doctor_name"),
+                rs.getString("address"),
+                rs.getString("phone"),
+                rs.getString("maps_url"),
+                rs.getString("opens_at"),
+                rs.getString("closes_at"),
+                (Integer) rs.getObject("avg_consult_minutes"),
+                pause == null ? null : pause.toInstant(),
+                opd ? rs.getObject("closed_on", java.time.LocalDate.class) : null,
+                opd ? rs.getInt("policy_version") : null);
+    };
 
     private final JdbcClient jdbc;
 
