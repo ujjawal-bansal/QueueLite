@@ -6,13 +6,15 @@ import { Loading } from './components/UI'
 
 const RequireStaff = lazy(() => import('./components/RequireStaff'))
 const StaffDashboard = lazy(() => import('./pages/StaffDashboard'))
+const TeamPage = lazy(() => import('./pages/TeamPage'))
 const ReportPage = lazy(() => import('./pages/ReportPage'))
 const FollowUpsPage = lazy(() => import('./pages/FollowUpsPage'))
+const JoinPage = lazy(() => import('./pages/JoinPage'))
 const PatientPage = lazy(() => import('./pages/PatientPage'))
 const BoardPage = lazy(() => import('./pages/BoardPage'))
 
 function Pages() {
-  const { pathname } = useLocation()
+  const { pathname, hash } = useLocation()
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [pathname])
@@ -37,7 +39,7 @@ function Pages() {
         <Route
           path="/staff/:slug/today"
           element={
-            <RequireStaff>
+            <RequireStaff managerOnly>
               <ReportPage />
             </RequireStaff>
           }
@@ -50,6 +52,15 @@ function Pages() {
             </RequireStaff>
           }
         />
+        <Route
+          path="/staff/:slug/team"
+          element={
+            <RequireStaff managerOnly namedOnly>
+              <TeamPage />
+            </RequireStaff>
+          }
+        />
+        <Route path="/join/:slug" element={<JoinPage key={hash} />} />
         <Route path="/q/:slug/:tokenId" element={<PatientPage />} />
         <Route path="/board/:slug" element={<BoardPage />} />
         <Route path="*" element={<NotFoundPage />} />

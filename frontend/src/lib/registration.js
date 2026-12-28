@@ -13,7 +13,9 @@ export function activeMatches(tokens, form) {
   if (form.patientPhone.length !== 10 || !form.patientName.trim()) return []
   return tokens.filter(
     (token) =>
-      (token.status === 'waiting' || token.status === 'in_progress') &&
+      (token.status === 'waiting' ||
+        token.status === 'in_progress' ||
+        token.status === 'reserved') &&
       samePatient(token, form),
   )
 }
@@ -32,4 +34,16 @@ export function newMatches(tokens, attempt) {
   return tokens.filter(
     (token) => !attempt.knownIds.has(token.id) && samePatient(token, attempt.form),
   )
+}
+
+// Web Crypto is available on older phones that lack randomUUID.
+export function registrationId() {
+  if (crypto.randomUUID) return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 15) | 64
+  bytes[8] = (bytes[8] & 63) | 128
+  return Array.from(
+    bytes,
+    (n, i) => ([4, 6, 8, 10].includes(i) ? '-' : '') + n.toString(16).padStart(2, '0'),
+  ).join('')
 }

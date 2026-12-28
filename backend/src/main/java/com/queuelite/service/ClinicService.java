@@ -32,13 +32,10 @@ public class ClinicService {
 
     /** Looks a clinic up by slug, without the single-clinic check. */
     public Optional<Clinic> find(String slug) {
-        if (!config.clinicSlug().equals(slug)) {
-            return clinics.findBySlug(slug);
-        }
-        return configuredRow();
+        return clinics.findBySlug(slug);
     }
 
-    // Only the configured clinic is cached. Concurrent polls share the first
+    // Only the public listing and identity lookups use this cache. Concurrent readers share the first
     // successful load. Never keep a lookup failure or a missing row.
     private synchronized Optional<Clinic> configuredRow() {
         Instant now = clock.instant();
@@ -53,7 +50,7 @@ public class ClinicService {
         return row;
     }
 
-    /** The clinic a request names, or 404 when it is not the one this deployment serves. */
+    /** Live operations need the current pause, intake and policy version, especially after taking the clinic lock. */
     public Clinic resolve(String slug) {
         if (!config.clinicSlug().equals(slug)) {
             throw ApiException.notFound("Clinic not found");
@@ -62,6 +59,6 @@ public class ClinicService {
     }
 
     public Clinic configured() {
-        return resolve(config.clinicSlug());
+        return configuredRow().orElseThrow(() -> ApiException.notFound("Clinic not found"));
     }
 }

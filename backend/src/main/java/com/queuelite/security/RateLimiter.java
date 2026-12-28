@@ -23,6 +23,8 @@ public class RateLimiter {
         // makes a long random code impractical to guess.
         RECOVERY(10, Duration.ofHours(1), "Too many recovery attempts. Try again later."),
         // Generous enough for a busy front desk, tight enough to stop a script.
+        PREVIEW(120, Duration.ofMinutes(1), "Please contact reception or try again later."),
+        JOIN(40, Duration.ofMinutes(1), "Please contact reception or try again later."),
         WRITE(240, Duration.ofMinutes(1), "Too many requests. Slow down for a moment."),
         // ~100 open trackers polling on their own schedules. A morning where
         // everyone arrives at once must not hit this.

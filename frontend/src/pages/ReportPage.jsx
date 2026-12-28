@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { getQueueToday } from '../api/queue'
+import { useStaff } from '../lib/staff'
+import { getQueueToday, getStaffReport } from '../api/queue'
 import StaffShell from '../components/StaffShell'
 import { Loading, Notice } from '../components/UI'
 import { Download } from 'lucide-react'
@@ -12,6 +13,7 @@ import {
   formatMinutes,
   statusLabel,
   summariseDay,
+  arrivalMetrics,
   toCsv,
   waitedMinutes,
 } from '../lib/report'
@@ -29,7 +31,7 @@ function matchesFilter(token, filter) {
   }
 
   if (filter === 'open') {
-    return token.status === 'waiting' || token.status === 'in_progress'
+    return ['waiting', 'in_progress', 'reserved'].includes(token.status)
   }
 
   return token.status === filter
@@ -39,10 +41,11 @@ function matchesFilter(token, filter) {
  * The end-of-day record: every patient issued a token today, what happened to
  * them, and how long they waited.
  *
- * Reads the same endpoint the dashboard polls, so it needs no extra API and can
- * never disagree with the queue it was opened from.
+ * Named mode requests a fresh authorized snapshot for each download.
  */
 function ReportPage() {
+  const named = useStaff()?.via === 'named'
+  const [exporting, setExporting] = useState(false)
   const { slug } = useParams()
   const mountedRef = useRef(false)
   const [queue, setQueue] = useState(null)
@@ -52,7 +55,7 @@ function ReportPage() {
 
   const load = useCallback(async () => {
     try {
-      const data = await getQueueToday(slug)
+      const data = named ? await getStaffReport(slug) : await getQueueToday(slug)
 
       if (mountedRef.current) {
         setQueue(data)
@@ -62,7 +65,7 @@ function ReportPage() {
       if (mountedRef.current) {
         // The session can lapse mid-shift; reloading re-runs the auth gate.
         if (error.status === 401) {
-          window.location.reload()
+          if (!error.namedAccess) window.location.reload()
           return
         }
 
@@ -73,7 +76,7 @@ function ReportPage() {
         setIsLoading(false)
       }
     }
-  }, [slug])
+  }, [slug, named])
 
   useEffect(() => {
     mountedRef.current = true
@@ -89,14 +92,31 @@ function ReportPage() {
     () => [...(queue?.tokens || [])].sort((a, b) => a.token_number - b.token_number),
     [queue],
   )
+  const arrivals = useMemo(() => arrivalMetrics(tokens), [tokens])
   const summary = useMemo(() => summariseDay(tokens), [tokens])
   const visible = useMemo(
     () => tokens.filter((token) => matchesFilter(token, filter)),
     [tokens, filter],
   )
 
-  function handleExport() {
-    const blob = new Blob([toCsv(tokens)], { type: 'text/csv;charset=utf-8;' })
+  async function handleExport() {
+    let rows = tokens
+    if (named) {
+      setExporting(true)
+      try {
+        const data = await getStaffReport(slug, true)
+        if (!mountedRef.current) return
+        setQueue(data)
+        setLoadError('')
+        rows = [...data.tokens].sort((a, b) => a.token_number - b.token_number)
+      } catch (error) {
+        setLoadError(error.message)
+        return
+      } finally {
+        setExporting(false)
+      }
+    }
+    const blob = new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
 
@@ -163,6 +183,55 @@ function ReportPage() {
               </div>
             </section>
           </div>
+          {arrivals.remote || arrivals.measured ? (
+            <section className="panel arrival-report">
+              <h2>Arrival and waiting time</h2>
+              <div className="report-meta">
+                <div>
+                  <p>Remote registrations</p>
+                  <strong>
+                    {arrivals.remote} of {tokens.length}
+                  </strong>
+                </div>
+                <div>
+                  <p>Awaiting arrival</p>
+                  <strong>{arrivals.pending}</strong>
+                </div>
+                <div>
+                  <p>Cancelled</p>
+                  <strong>{arrivals.cancelled}</strong>
+                </div>
+                <div>
+                  <p>Median before check-in</p>
+                  <strong>{formatMinutes(arrivals.virtual)}</strong>
+                </div>
+                <div>
+                  <p>Median on site</p>
+                  <strong>{formatMinutes(arrivals.median)}</strong>
+                </div>
+                <div>
+                  <p>90th percentile on site</p>
+                  <strong>{formatMinutes(arrivals.p90)}</strong>
+                </div>
+              </div>
+              <p>
+                {arrivals.arrived} remote{' '}
+                {arrivals.arrived === 1 ? 'patient has' : 'patients have'} checked in. We
+                measured on-site waits for {arrivals.measured}{' '}
+                {arrivals.measured === 1 ? 'visit' : 'visits'} with both a check-in and a call.
+                Desk registration counts as arrival.
+              </p>
+              {arrivals.observed > 0 && (
+                <p className="arrival-outcome">
+                  <strong>
+                    {arrivals.passed} of {arrivals.observed}
+                  </strong>{' '}
+                  recorded remote check-ins happened after a later number had been called.
+                  {arrivals.passed > 0 && ' Late arrivals joined at the back.'}
+                </p>
+              )}
+            </section>
+          ) : null}
           <section className="panel report-register" aria-label="Visit register">
             <div className="report-controls">
               <div className="tabs" role="group" aria-label="Filter patients">
@@ -187,7 +256,7 @@ function ReportPage() {
                 type="button"
                 className="export-button"
                 onClick={handleExport}
-                disabled={tokens.length === 0}
+                disabled={exporting || tokens.length === 0}
               >
                 <Download />
                 Export all as CSV

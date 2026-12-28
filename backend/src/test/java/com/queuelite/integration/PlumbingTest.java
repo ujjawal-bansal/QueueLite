@@ -13,6 +13,14 @@ import org.junit.jupiter.api.Test;
 
 /** Health, headers, CORS, rate limits and the edges of the API. */
 class PlumbingTest extends ApiTestBase {
+    @Test void sharedPasscodeHasNoAccountAdministrationEndpoints() {
+        var desk = signedIn();
+        assertThat(desk.get(CLINIC + "/staff").status()).isEqualTo(403);
+        assertThat(desk.post(CLINIC + "/staff", "{}").status()).isEqualTo(403);
+        assertThat(desk.get(CLINIC + "/report").status()).isEqualTo(403);
+        assertThat(desk.post("/api/auth/activate", "{}").status()).isEqualTo(404);
+    }
+
 
     @BeforeEach
     void reset() {

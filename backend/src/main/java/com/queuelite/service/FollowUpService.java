@@ -11,6 +11,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * The doctor's "come back in X days". Stored on the visit it was given at,
@@ -28,7 +29,12 @@ public class FollowUpService {
     private final QueueService queue;
     private final TokenRepository tokens;
 
-    public FollowUpService(QueueService queue, TokenRepository tokens) {
+    private final StaffAudit audit;
+    private final TransactionTemplate transactions;
+
+    public FollowUpService(QueueService queue, TokenRepository tokens, StaffAudit audit, TransactionTemplate transactions) {
+        this.audit = audit;
+        this.transactions = transactions;
         this.queue = queue;
         this.tokens = tokens;
     }
@@ -40,8 +46,13 @@ public class FollowUpService {
                 .findFirst()
                 .orElseThrow(() -> ApiException.notFound("Token not found"));
 
-        Token updated = tokens.setFollowUp(token.id(), IstTime.addDays(days, queue.now()), note.isEmpty() ? null : note)
-                .orElseThrow(() -> ApiException.notFound("Token not found"));
+        Token updated = transactions.execute(tx -> {
+            Token result = tokens.setFollowUp(clinic.id(), token.id(), IstTime.addDays(days, queue.now()),
+                    note.isEmpty() ? null : note).orElseThrow(() -> new ApiException(
+                            org.springframework.http.HttpStatus.CONFLICT, "Visit changed. Refresh before scheduling."));
+            audit.record(clinic, "follow_up", result);
+            return result;
+        });
 
         queue.invalidate(clinic.id());
         log.info("follow-up scheduled tokenNumber={} days={}", token.tokenNumber(), days);
@@ -49,6 +60,7 @@ public class FollowUpService {
     }
 
     public List<FollowUp> listOpen(Clinic clinic) {
+        audit.record(clinic, "follow_ups_view", null);
         return tokens
                 .openFollowUps(clinic.id(), IstTime.addDays(LIST_WITHIN_DAYS, queue.now()))
                 .stream()
@@ -58,8 +70,12 @@ public class FollowUpService {
     }
 
     public FollowUp setStatus(Clinic clinic, UUID followUpId, String status, String logMessage) {
-        Token token = tokens.setFollowUpStatus(clinic.id(), followUpId, status)
-                .orElseThrow(() -> ApiException.notFound("Follow-up not found"));
+        Token token = transactions.execute(tx -> {
+            Token result = tokens.setFollowUpStatus(clinic.id(), followUpId, status)
+                    .orElseThrow(() -> ApiException.notFound("Follow-up not found"));
+            audit.record(clinic, "follow_up_" + status, result);
+            return result;
+        });
 
         // The follow-up list reads from the same rows as the queue.
         queue.invalidate(clinic.id());

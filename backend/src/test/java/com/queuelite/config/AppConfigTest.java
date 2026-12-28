@@ -9,6 +9,25 @@ import org.junit.jupiter.api.Test;
 
 class AppConfigTest {
 
+    @Test void namedRequiresItsOwnManagerAndCanOmitTheOldPassword() {
+        var env = valid();
+        assertThat(AppConfig.from(env::get).namedAccess()).isFalse();
+        env.put("STAFF_ACCESS_MODE", "named");
+        assertThatThrownBy(() -> AppConfig.from(env::get)).hasMessageContaining("STAFF_MANAGER_ID", "STAFF_MANAGER_HASH");
+        env.put("STAFF_MANAGER_ID", "owner.test");
+        String hash = "scrypt$" + "0".repeat(32) + "$" + "1".repeat(128);
+        env.put("STAFF_MANAGER_HASH", hash);
+        env.put("STAFF_PASSCODE_HASH", hash);
+        assertThatThrownBy(() -> AppConfig.from(env::get)).hasMessageContaining("separate");
+        env.remove("STAFF_PASSCODE_HASH");
+        assertThat(AppConfig.from(env::get).namedAccess()).isTrue();
+        env.put("GOOGLE_CLIENT_ID", "fixture.apps.googleusercontent.com");
+        env.put("STAFF_GOOGLE_EMAILS", "example@gmail.com");
+        assertThat(AppConfig.from(env::get).googleEnabled()).isFalse();
+        env.remove("STAFF_ACCESS_MODE");
+        assertThatThrownBy(() -> AppConfig.from(env::get)).hasMessageContaining("STAFF_ACCESS_MODE");
+    }
+
     @Test
     void googleRequiresBothSettingsAndNormalizesTheList() {
         var env = valid();

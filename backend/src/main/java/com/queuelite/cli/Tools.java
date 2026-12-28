@@ -29,7 +29,7 @@ public final class Tools {
 
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Set<String> COMMANDS =
-            Set.of("generate-secrets", "hash-passcode", "generate-recovery", "test-whatsapp");
+            Set.of("generate-secrets", "hash-manager", "hash-passcode", "generate-recovery", "test-whatsapp");
 
     private Tools() {}
 
@@ -41,6 +41,7 @@ public final class Tools {
         return switch (args[0]) {
             case "generate-secrets" -> generateSecrets();
             case "hash-passcode" -> hashPasscode(args.length > 1 ? args[1] : null);
+            case "hash-manager" -> hashManager();
             case "generate-recovery" -> generateRecovery();
             case "test-whatsapp" -> testWhatsApp(args);
             default -> 1;
@@ -53,6 +54,26 @@ public final class Tools {
         System.out.println("WHATSAPP_VERIFY_TOKEN=" + randomHex(16));
         System.out.println();
         return 0;
+    }
+
+    private static int hashManager() {
+        Console console = System.console();
+        if (console == null) {
+            System.err.println("Use an interactive terminal for hash-manager.");
+            return 1;
+        }
+        char[] typed = console.readPassword("Choose a private manager passphrase (12–128 characters): ");
+        if (typed == null) return 1;
+        try {
+            if (typed.length < 12 || typed.length > 128 || new String(typed).isBlank()) {
+                System.err.println("Enter 12–128 characters.");
+                return 1;
+            }
+            System.out.println("STAFF_MANAGER_HASH=" + Scrypt.hash(new String(typed)));
+            return 0;
+        } finally {
+            java.util.Arrays.fill(typed, '\0');
+        }
     }
 
     private static int hashPasscode(String passcode) {

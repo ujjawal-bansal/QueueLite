@@ -1,5 +1,9 @@
 # QueueLite
 
+> **OPD automation review · [PR #7](https://github.com/ujjawal-bansal/QueueLite/pull/7)**
+> [Engineering report](docs/opd/README.md) · [Staff access](docs/opd/STAFF.md) · [Experiments and tests](docs/opd/EVALUATION.md) · [Pilot and rollback](docs/opd/PILOT.md)
+> The live links below point to the existing deployment. Use an isolated database, separate credentials and a recording notifier for review.
+
 [![CI](https://github.com/ujjawal-bansal/QueueLite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ujjawal-bansal/QueueLite/actions/workflows/ci.yml)
 **Java 21 · Spring Boot 3.5 · React 19 · Vite · PostgreSQL**
 
@@ -15,10 +19,11 @@ QueueLite manages the walk-in queue at **Dev Eye Care in Moradabad, India**. Rec
 
 | Step | What happens |
 |---|---|
-| 1. Check in | Reception enters a name and mobile number. The desk issues a token and offers a QR code, a copyable link, WhatsApp and SMS. |
+| 1. Register | Reception can issue a walk-in token or send a private, single-use invitation. An invited patient checks travel time, consents and registers from home. A preview takes no place in line. |
 | 2. Track the queue | Patients open their link in English or Hindi. Anyone with a printed number can check the [public board](https://queuelite.vercel.app/board/dev-eye-care), which accepts both `45` and `४५`. TV mode clears the lookup and hides the search form and clinic contact links. |
-| 3. Call the next patient | The desk shows the current and next visits together. If a patient misses a call, staff can put them back a few places down without changing their printed number. |
-| 4. Close the visit | Staff can schedule a follow-up, review the day's waiting and consultation times, and export a CSV. |
+| 3. Arrive | Reception verifies the reservation and checks in the visitor. Only people present can be called. A visitor whose turn has passed joins behind those already waiting. |
+| 4. Call the next patient | The desk shows the current and next visits together. If a patient misses a call, staff can put them back a few places down without changing their printed number. |
+| 5. Close the visit | Staff can schedule a follow-up. In named mode the manager can review the day's report and export a CSV. |
 
 [Patient ticket](frontend/docs/screens/after-patient-390.png) · [Hindi lookup](frontend/docs/screens/after-lookup-hi-390.png) · [TV mode](frontend/docs/screens/after-tv-hi-1920.png) · [Daily report](frontend/docs/screens/after-report-1440.png) · [Design notes](frontend/docs/redesign.md)
 
@@ -39,13 +44,13 @@ The hosted frontend runs on Vercel and proxies API calls to Render. The [Docker 
 
 ### How the queue works
 
-- **Daily numbering.** The API stores the clinic's date in `token_day` using `Asia/Kolkata`. A unique index on `(clinic_id, token_day, token_number)` rejects duplicate numbers. If two desks request the same number, the losing request reads the queue again and retries.
+- **Daily numbering.** The API stores the clinic's date in `token_day` using `Asia/Kolkata`. A unique index on `(clinic_id, token_day, token_number)` rejects duplicate numbers. A clinic-row lock serializes allocation, and a repeated request key returns the original receipt. Visit revisions guard against changes made at another desk.
 - **Late arrivals.** `token_number` identifies the printed ticket. A separate `queue_position` lets staff move a returning patient between two others without renumbering the queue.
-- **Wait estimates.** By default, the API multiplies the number of waiting patients ahead by the clinic's average consultation time. With measured pace enabled, it uses the median of recent call-in gaps, then falls back to the previous seven days or the configured average when samples are scarce.
-- **Shared reads.** Concurrent readers share a 2.5-second snapshot of the day's tokens. Staff changes invalidate it. The API caches the clinic listing separately for up to 60 seconds. Patient pages poll every 10–120 seconds depending on position and pause in hidden tabs.
+- **Wait estimates.** The API estimates a range from the work ahead, the active consultation, pauses and the clinic's usual pace. The patient can subtract travel time and a buffer on their device. With measured pace enabled, it uses the median of recent call-in gaps, then falls back to the previous seven days or the configured average when samples are scarce.
+- **Shared reads.** Concurrent readers share a 2.5-second snapshot of the day's tokens. Staff changes invalidate it. The clinic listing uses a separate 60-second cache. Live decisions read current intake and pause settings. Patient pages poll every 10–120 seconds depending on position and pause in hidden tabs.
 - **Reminders.** A background task claims each reminder with a conditional database update before sending it. A failed send releases the claim so the next queue change can retry. Moving a patient back can make them eligible for a new reminder.
 
-The [schema](backend/sql/schema.sql) stores clinic settings in `clinics` and visits in `tokens`. A follow-up belongs to its original visit. Its due date, note and status stay on that row.
+The [schema](backend/sql/schema.sql) stores clinic settings in `clinics` and visits in `tokens`. Expiring invitations store a digest. Named access adds reception accounts, sessions and an activity log. A follow-up belongs to its original visit. Its due date, note and status stay on that row.
 
 | Code | Responsibility |
 |---|---|
@@ -89,7 +94,7 @@ The local stack uses `NOTIFIER=console`. It initializes the schema and sample cl
 
 Use **JDK 21**, **Node.js 22.12+** and a dedicated PostgreSQL database. The repository includes the Maven wrapper.
 
-1. **Prepare the database.** Apply [schema.sql](backend/sql/schema.sql) to an empty database. On standalone PostgreSQL, create the two roles in [00-roles.sql](docker/db-init/00-roles.sql) first if they are missing. Supabase already provides them. For an existing QueueLite database, apply only the outstanding [migrations](backend/sql/migrations) in order through [006](backend/sql/migrations/006_daily_numbering.sql).
+1. **Prepare the database.** Apply [schema.sql](backend/sql/schema.sql) to an empty database. On standalone PostgreSQL, create the two roles in [00-roles.sql](docker/db-init/00-roles.sql) first if they are missing. Supabase already provides them. For an existing QueueLite database, apply only the outstanding [migrations](backend/sql/migrations) in order through [007](backend/sql/migrations/007_opd.sql). Add [008](backend/sql/migrations/008_staff.sql) before enabling named access.
 2. **Generate local credentials.** Run these commands in the first terminal.
 
    ```bash
@@ -114,7 +119,7 @@ Open [localhost:5173](http://localhost:5173). The [frontend example](frontend/.e
 
 ## Testing
 
-[Verified on commit `ddaa011`](https://github.com/ujjawal-bansal/QueueLite/actions/runs/51973243924) · **126 backend tests and 49 frontend tests passed**. The same run passed lint and the production build. This count excludes the optional browser suite.
+See [the evaluation report](docs/opd/EVALUATION.md) for the local results, the separate browser and integration runs, and the synthetic workloads. [PR #7](https://github.com/ujjawal-bansal/QueueLite/pull/7) tracks hosted checks.
 
 From the repository root, run each command independently.
 
@@ -148,7 +153,10 @@ See [backend/.env.example](backend/.env.example) for the full list. Keep databas
 | `FRONTEND_URL` | Public origin for tracking links and browser access. Use HTTPS in production. |
 | `ALLOWED_ORIGINS` | Additional browser origins, separated by commas |
 | `APP_ENV` | Defaults to `development`. Production enables secure cookies and structured logs. |
-| `SESSION_SECRET` · `STAFF_PASSCODE_HASH` | Required signing secret and scrypt hash |
+| `SESSION_SECRET` · `STAFF_PASSCODE_HASH` | Session secret for both modes. Shared access also needs a passcode hash. |
+| `STAFF_ACCESS_MODE` | Defaults to `shared`. Set `named` after migration 008 for individual access. |
+| `STAFF_MANAGER_ID` · `STAFF_MANAGER_HASH` | Required only in named mode. Generate the hash with the interactive `hash-manager` command. |
+| `OPD_REMOTE_LIMIT` · `OPD_DAILY_LIMIT` | Daily remote and overall limits. Defaults are 20 remote and no overall cap. A remote limit of zero disables invitations. |
 | `SESSION_TTL_HOURS` | Staff session lifetime, 12 hours by default |
 | `STAFF_RECOVERY_CODE_HASH` | Optional. Leaving it empty disables recovery sign-in. |
 | `GOOGLE_CLIENT_ID` · `STAFF_GOOGLE_EMAILS` | Optional pair for Google staff access |
@@ -158,15 +166,17 @@ See [backend/.env.example](backend/.env.example) for the full list. Keep databas
 
 ### Staff sign-in
 
-Staff can sign in with the clinic passcode. The API issues a signed JWT in the `HttpOnly` cookie `ql_session`. To set up recovery, run `java -jar target/queuelite-api.jar generate-recovery` from `backend/` after building the JAR. Store the recovery code separately and copy only its hash into the environment.
+**Named mode.** Follow the [manager setup and rehearsal guide](docs/opd/STAFF.md). One manager issues individual reception accounts and can revoke access on all devices. Sessions lock after 15 idle minutes. Only the manager can open or close registration, call a specific waiting token via the API, administer accounts or request the daily report and CSV. Shared passcodes, recovery, Google login and old JWTs are disabled in this mode.
 
-**Google sign-in is optional.** Register the staff site's exact JavaScript origin with a Google OAuth web client. Set `GOOGLE_CLIENT_ID` and a comma-separated `STAFF_GOOGLE_EMAILS` list of individual Gmail or Google Workspace addresses together. Restart the API. Leave both unset to hide the button.
+**Shared mode.** Staff can sign in with the clinic passcode. The API issues a signed JWT in the `HttpOnly` cookie `ql_session`. To set up recovery, run `java -jar target/queuelite-api.jar generate-recovery` from `backend/` after building the JAR. Store the recovery code separately and copy only its hash into the environment.
+
+**Shared mode also supports optional Google sign-in.** Register the staff site's exact JavaScript origin with a Google OAuth web client. Set `GOOGLE_CLIENT_ID` and a comma-separated `STAFF_GOOGLE_EMAILS` list of individual Gmail or Google Workspace addresses together. Restart the API. Leave both unset to hide the button.
 
 The API verifies the ID token and checks the verified email against the staff list. It rechecks membership when reading a Google session. The login page receives the public client ID. The staff list stays on the server.
 
 ### WhatsApp
 
-The desk can share a QR code or open a prefilled message manually. Automatic sending uses the WhatsApp Cloud API. Set `NOTIFIER=whatsapp`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_APP_SECRET` and `WHATSAPP_VERIFY_TOKEN` on the server. Configure the webhook at `/api/whatsapp/webhook`.
+The desk can share a QR code or open a prefilled message manually. Automated notifications require explicit opt-in at reception. Remote registrations start with automation off. Automatic sending uses the WhatsApp Cloud API. Set `NOTIFIER=whatsapp`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_APP_SECRET` and `WHATSAPP_VERIFY_TOKEN` on the server. Configure the webhook at `/api/whatsapp/webhook`.
 
 Match the template names and locale to the templates approved for your account. The [notifier](backend/src/main/java/com/queuelite/service/notification/MessagingNotifier.java) sends variables in this order.
 
@@ -189,11 +199,21 @@ The routes below use `/api` as their prefix. Replace `:slug` with the configured
 | GET | `/clinics/:slug/tokens/:tokenId` | Anyone with the tracking link |
 | GET | `/auth/methods` | Public |
 | POST | `/auth/login`, `/auth/logout` | Public |
-| POST | `/auth/recover`, `/auth/google` | Public when configured |
+| POST | `/auth/recover`, `/auth/google` | Shared mode when configured |
+| POST | `/auth/activate` | One-time setup code in named mode |
+| POST | `/auth/active` | Signed-in named staff |
+| GET, POST | `/clinics/:slug/staff` | Named manager |
+| GET | `/clinics/:slug/report` | Named manager |
+| POST | `/clinics/:slug/report/export` | Named manager |
+| POST | `/clinics/:slug/invitations` | Staff |
+| POST | `/clinics/:slug/join/preview`, `/clinics/:slug/join` | Private invitation holder |
+| POST | `/clinics/:slug/availability` | Staff may pause and resume. In named mode only managers may open or close intake. |
+| POST | `/clinics/:slug/tokens/:tokenId/mute` | Same-day ticket holder |
 | GET | `/auth/session` | Staff |
 | GET | `/clinics/:slug/queue/today` | Staff |
 | POST | `/clinics/:slug/tokens`, `/clinics/:slug/call-next` | Staff |
-| PATCH | `/clinics/:slug/tokens/:tokenId/{call-in,done,no-show,restore,push-back}` | Staff |
+| PATCH | `/clinics/:slug/tokens/:tokenId/{done,no-show,restore,push-back,check-in,cancel}` | Staff |
+| PATCH | `/clinics/:slug/tokens/:tokenId/call-in` | Shared staff or named manager |
 | GET | `/clinics/:slug/follow-ups` | Staff |
 | POST | `/clinics/:slug/tokens/:tokenId/follow-up` | Staff |
 | PATCH | `/clinics/:slug/follow-ups/:followUpId/{done,cancel}` | Staff |
@@ -203,14 +223,14 @@ The routes below use `/api` as their prefix. Replace `:slug` with the configured
 ## Privacy and access
 
 - **Public board.** The board and number lookup omit patient names and phone numbers. The clinic's contact details are public.
-- **Tracking links.** Anyone with the full URL can open the ticket. The API returns the patient's name and visit status, and omits the patient's phone number. Treat the link and its QR code as private.
+- **Tracking links.** Anyone with the full URL can open the ticket. Active same-day tickets can display the first name. The API omits patient phone numbers. Treat the link and its QR code as private.
 - **Staff records.** The desk and CSV export include patient names and phone numbers. Restrict access to downloaded reports. The [exporter](frontend/src/lib/report.js) escapes cells that could be interpreted as spreadsheet formulas.
 - **Logs.** Request paths can contain tracking IDs. The console notifier can print tracking URLs. Restrict access to logs and use synthetic records for local testing.
 - **Rate limits.** The API groups requests by client address and action. The limits are 30 sign-in attempts per 15 minutes, 10 recovery attempts per hour, 240 writes per minute and 3,000 public reads per minute. Clients behind a proxy may share a limit.
 
 ## Deployment
 
-1. **Database.** Use a fresh schema or upgrade an existing database through migration 006. Spring Boot does not run the SQL migrations automatically.
+1. **Database.** Use a fresh schema or upgrade an existing database through migration 007, then 008 for named mode. Follow the [rehearsal and rollback plan](docs/opd/PILOT.md) before a coordinated release. Spring Boot does not run the SQL migrations automatically.
 2. **API.** Build the root [Dockerfile](Dockerfile) or use the [Render Blueprint](render.yaml). Set the database URL, staff credentials and public frontend origin. The Blueprint selects WhatsApp, so switch to `console` if you are deploying without messaging credentials.
 3. **Frontend.** Serve the bundled UI from the API image or deploy `frontend/` to Vercel. For a separate deployment, update the API destination in [vercel.json](frontend/vercel.json) to your own backend before testing. The checked-in rewrite points to the live clinic.
 4. **Verify.** Open `/api/health` on your API host, then `/board/:slug` on your frontend. The [health endpoint](https://queuelite-api.onrender.com/api/health) checks that the API is running. Loading the board also exercises the database read.
@@ -218,8 +238,8 @@ The routes below use `/api` as their prefix. Replace `:slug` with the configured
 ### Operating the clinic
 
 - **Clinic details.** Edit the matching row in `clinics` to change the doctor, contact details, opening hours or average consultation time. Allow up to a minute for the API cache to refresh.
-- **Staff access.** Generate a new passcode hash, replace `STAFF_PASSCODE_HASH` and restart the API. Rotate `SESSION_SECRET` too if all existing sessions must end.
+- **Shared staff access.** Generate a new passcode hash, replace `STAFF_PASSCODE_HASH` and restart the API. Rotate `SESSION_SECRET` too if all existing sessions must end.
 - **Messaging outage.** Staff can still issue tokens. Share the QR code or copy the tracking link if an automatic message fails.
 - **Daily reporting.** The [staff desk](https://queuelite.vercel.app/staff/dev-eye-care), [daily report](https://queuelite.vercel.app/staff/dev-eye-care/today) and [follow-ups](https://queuelite.vercel.app/staff/dev-eye-care/follow-ups) require a staff session. The report covers the current clinic day.
 
-Each deployment serves one clinic. Numbering restarts at midnight IST. Patients need a token issued by staff before they can track a visit.
+Each deployment serves one clinic. Numbering restarts at midnight IST. Patients can track a token received at the desk or through a private invitation.

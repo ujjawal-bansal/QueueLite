@@ -32,11 +32,11 @@ public class AuthService {
     }
 
     public boolean verifyPasscode(Object passcode) {
-        return Scrypt.verify(passcode, config.staffPasscodeHash(), "STAFF_PASSCODE_HASH");
+        return !config.namedAccess() && Scrypt.verify(passcode, config.staffPasscodeHash(), "STAFF_PASSCODE_HASH");
     }
 
     public boolean isRecoveryEnabled() {
-        return !config.staffRecoveryCodeHash().isEmpty();
+        return !config.namedAccess() && !config.staffRecoveryCodeHash().isEmpty();
     }
 
     /**
@@ -85,6 +85,8 @@ public class AuthService {
                     .build()
                     .parseSignedClaims(token)
                     .getPayload();
+            if (config.namedAccess() || !config.clinicSlug().equals(claims.get("clinic"))
+                    || !"staff".equals(claims.get("role")) || claims.getExpiration() == null) return null;
             String via = claims.get("via", String.class);
             String email = claims.get("email", String.class);
             if ("google".equals(via) && (email == null || !config.staffGoogleEmails().contains(email))) {
@@ -117,7 +119,7 @@ public class AuthService {
                 .build();
     }
 
-    private Duration sessionTtl() {
+    public Duration sessionTtl() {
         return Duration.ofSeconds(Math.round(config.sessionTtlHours() * 3600));
     }
 }

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, NavLink, useParams } from 'react-router-dom'
 import {
+  Users,
   CalendarClock,
   ChartColumn,
   ListOrdered,
@@ -9,6 +10,7 @@ import {
   ArrowUpRight,
   CalendarDays,
 } from 'lucide-react'
+import { useStaff } from '../lib/staff'
 import { logout } from '../api/queue'
 import { formatToday } from '../lib/datetime'
 import { Brand, Confirm } from './UI'
@@ -16,6 +18,7 @@ import '@fontsource-variable/dm-sans/wght.css'
 import '../styles/staff.css'
 
 export default function StaffShell({ children, title, subtitle, status }) {
+  const staff = useStaff()
   const { slug } = useParams()
   const desk = `/staff/${slug}`
   const [confirm, setConfirm] = useState(false)
@@ -36,7 +39,10 @@ export default function StaffShell({ children, title, subtitle, status }) {
       <header className="topbar">
         <div className="wrap">
           <Brand />
-          <nav aria-label="Staff">
+          <nav
+            aria-label="Staff"
+            className={staff?.role === 'manager' ? 'manager-nav' : undefined}
+          >
             <NavLink end to={desk}>
               <ListOrdered />
               Queue
@@ -45,10 +51,17 @@ export default function StaffShell({ children, title, subtitle, status }) {
               <CalendarClock />
               Follow-ups
             </NavLink>
-            <NavLink to={desk + '/today'}>
-              <ChartColumn />
-              Report
-            </NavLink>
+            {staff?.role !== 'reception' && (
+              <NavLink to={desk + '/today'}>
+                <ChartColumn />
+                Report
+              </NavLink>
+            )}
+            {staff?.role === 'manager' && (
+              <NavLink to={desk + '/team'}>
+                <Users /> Team
+              </NavLink>
+            )}
           </nav>
           <div className="utilities">
             <Link
@@ -70,6 +83,12 @@ export default function StaffShell({ children, title, subtitle, status }) {
         </div>
       </header>
       <main className="wrap workspace" id="content">
+        {staff && (
+          <p className="staff-identity">
+            Signed in as <strong>{staff.username}</strong> ·{' '}
+            {staff.role === 'manager' ? 'Manager' : 'Reception'}
+          </p>
+        )}
         <div className="page-title">
           {typeof title === 'string' ? (
             <div>
@@ -98,7 +117,9 @@ export default function StaffShell({ children, title, subtitle, status }) {
         >
           {error
             ? 'Sign-out failed. Check your connection and try again.'
-            : 'You’ll need the clinic passcode to return to the desk.'}
+            : staff
+              ? 'You’ll need your staff ID and passphrase to return.'
+              : 'You’ll need the clinic passcode to return to the desk.'}
         </Confirm>
       )}
     </>

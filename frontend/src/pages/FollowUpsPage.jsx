@@ -64,7 +64,7 @@ function FollowUpsPage() {
     } catch (error) {
       if (mountedRef.current) {
         if (error.status === 401) {
-          window.location.reload()
+          if (!error.namedAccess) window.location.reload()
           return
         }
 
@@ -131,7 +131,7 @@ function FollowUpsPage() {
     } catch (error) {
       if (mountedRef.current) {
         if (error.status === 401) {
-          window.location.reload()
+          if (!error.namedAccess) window.location.reload()
           return
         }
         setLoadError(

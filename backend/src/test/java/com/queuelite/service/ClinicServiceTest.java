@@ -38,6 +38,17 @@ class ClinicServiceTest {
     }
 
     @Test
+    void cachedListingCannotHideAChangeToLiveIntakePolicy() {
+        when(config.clinicSlug()).thenReturn("desk");
+        Clinic changed = mock(Clinic.class);
+        when(repository.findBySlug("desk")).thenReturn(Optional.of(row)).thenReturn(Optional.of(changed));
+        assertThat(clinics.configured()).isSameAs(row);
+        assertThat(clinics.resolve("desk")).isSameAs(changed);
+        assertThat(clinics.configured()).isSameAs(row);
+        verify(repository, times(2)).findBySlug("desk");
+    }
+
+    @Test
     void failedAndMissingLookupsAreNotCached() {
         when(config.clinicSlug()).thenReturn("desk");
         when(repository.findBySlug("desk")).thenThrow(new IllegalStateException())

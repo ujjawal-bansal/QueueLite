@@ -3,6 +3,10 @@ export const boardMessages = {
   en: {
     language: 'हिन्दी',
     live: 'Live board',
+    closed: 'Registration closed',
+    pause: (time) => 'Calls paused until ' + time,
+    reserved: 'Check in at reception',
+    cancelled: 'Reservation cancelled',
     connecting: 'Connecting',
     retrying: 'Reconnecting',
     offline: 'Offline',
@@ -46,6 +50,10 @@ export const boardMessages = {
   hi: {
     language: 'English',
     live: 'लाइव',
+    closed: 'पंजीकरण बंद है',
+    pause: (time) => time + ' तक विराम है',
+    reserved: 'काउंटर पर टोकन दिखाएँ',
+    cancelled: 'पंजीकरण रद्द',
     connecting: 'जुड़ रहा है',
     retrying: 'फिर से जुड़ रहा है',
     offline: 'ऑफ़लाइन',

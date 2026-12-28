@@ -213,3 +213,74 @@ values (
   15
 )
 on conflict (slug) do nothing;
+
+-- New installs include the operational controls from migration 007.
+-- Refuse existing duplicate active visits. Never choose one to close automatically.
+alter table public.clinics add column if not exists paused_until timestamptz;
+alter table public.clinics add column if not exists closed_on date;
+alter table public.clinics add column if not exists policy_version integer not null default 0;
+alter table public.tokens add column if not exists registration_key uuid;
+alter table public.tokens add column if not exists revision integer not null default 0;
+alter table public.tokens add column if not exists remote boolean not null default false;
+alter table public.tokens add column if not exists checked_in_at timestamptz;
+-- Historical check-ins have unknown outcomes. Do not infer them from today's rank.
+alter table public.tokens add column if not exists passed_at_check_in boolean;
+-- No evidence of consent on pre-migration rows.
+alter table public.tokens add column if not exists notify_allowed boolean not null default false;
+alter table public.tokens drop constraint if exists tokens_status_check;
+alter table public.tokens add constraint tokens_status_check
+  check (status in ('reserved','waiting','in_progress','done','no_show','cancelled')
+    and (passed_at_check_in is null or (remote and checked_in_at is not null))
+    and (status <> 'reserved' or (remote and checked_in_at is null))
+    and (not remote or status in ('reserved','cancelled') or checked_in_at is not null));
+create unique index if not exists tokens_one_consultation
+  on public.tokens(clinic_id,token_day) where status='in_progress';
+create unique index if not exists tokens_registration_once
+  on public.tokens(clinic_id,registration_key) where registration_key is not null;
+create table if not exists public.opd_invites (
+  digest bytea primary key, clinic_id uuid not null references public.clinics(id) on delete cascade,
+  expires_at timestamptz not null, token_id uuid references public.tokens(id) on delete cascade
+);
+alter table public.opd_invites enable row level security;
+create index if not exists opd_invites_expiry on public.opd_invites(clinic_id,expires_at);
+
+-- Named access, migration 008.
+create table if not exists public.staff_accounts (
+  clinic_id uuid not null references public.clinics(id),
+  username text not null check (username ~ '^[a-z][a-z0-9._-]{2,31}$'),
+  password_hash text,
+  setup_hash text,
+  setup_expires_at timestamptz,
+  revision integer not null default 0 check (revision >= 0),
+  primary key (clinic_id, username),
+  check ((setup_hash is null) = (setup_expires_at is null)),
+  check (password_hash is null or setup_hash is null)
+);
+create table if not exists public.staff_sessions (
+  id uuid primary key default gen_random_uuid(),
+  digest bytea not null unique,
+  clinic_id uuid not null references public.clinics(id),
+  username text not null,
+  access_role text not null check (access_role in ('manager','reception')),
+  expires_at timestamptz not null,
+  idle_until timestamptz not null check (idle_until <= expires_at)
+);
+create index if not exists staff_sessions_by_actor on public.staff_sessions(clinic_id, username);
+create index if not exists staff_sessions_expiry on public.staff_sessions(clinic_id, idle_until);
+create table if not exists public.staff_events (
+  id bigint generated always as identity primary key,
+  clinic_id uuid not null references public.clinics(id),
+  happened_at timestamptz not null,
+  actor text not null,
+  access_role text not null check (access_role in ('manager','reception')),
+  action text not null,
+  colleague text,
+  token_day date,
+  token_number integer,
+  check ((token_number is null) = (token_day is null))
+);
+create index if not exists staff_events_recent on public.staff_events(clinic_id, id desc);
+alter table public.staff_accounts enable row level security;
+alter table public.staff_sessions enable row level security;
+alter table public.staff_events enable row level security;
+revoke all on public.staff_accounts, public.staff_sessions, public.staff_events from public, anon, authenticated;

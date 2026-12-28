@@ -23,6 +23,11 @@ public class Api {
     private final HttpClient http = HttpClient.newHttpClient();
     private final String baseUrl;
     private String cookie = "";
+    private String visibleStaff;
+
+    public void visibleStaff(String username) {
+        visibleStaff = username;
+    }
 
     public Api(int port) {
         this.baseUrl = "http://127.0.0.1:" + port;
@@ -63,6 +68,7 @@ public class Api {
                     .method(method, body == null
                             ? HttpRequest.BodyPublishers.noBody()
                             : HttpRequest.BodyPublishers.ofString(body));
+            if (visibleStaff != null) request.header("X-Staff-ID", visibleStaff);
             if (!cookie.isEmpty()) {
                 request.header("Cookie", cookie);
             }

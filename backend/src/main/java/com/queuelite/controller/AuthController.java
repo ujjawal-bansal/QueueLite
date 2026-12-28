@@ -9,6 +9,7 @@ import com.queuelite.security.RateLimiter.Budget;
 import com.queuelite.security.StaffOnly;
 import com.queuelite.service.AuthService;
 import com.queuelite.service.GoogleStaffLogin;
+import com.queuelite.service.NamedAccess;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -17,7 +18,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -33,9 +36,11 @@ public class AuthController {
     private final AuthService auth;
     private final AppConfig config;
 
+    private final NamedAccess named;
     private final GoogleStaffLogin google;
 
-    public AuthController(AuthService auth, AppConfig config, GoogleStaffLogin google) {
+    public AuthController(AuthService auth, AppConfig config, NamedAccess named, GoogleStaffLogin google) {
+        this.named = named;
         this.google = google;
         this.auth = auth;
         this.config = config;
@@ -52,7 +57,7 @@ public class AuthController {
     @RateLimited(Budget.LOGIN)
     public ResponseEntity<?> googleLogin(@RequestBody(required = false) JsonNode body) {
         String email = google.verify(text(body, "credential"));
-        log.info("staff signed in with Google email={}", email);
+        log.info("staff signed in with Google");
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, auth.sessionCookie(auth.issueSession("google", email)).toString())
                 .body(ApiResponse.ok(Map.of("clinic_slug", config.clinicSlug(), "via", "google", "email", email)));
@@ -61,6 +66,7 @@ public class AuthController {
     @PostMapping("/login")
     @RateLimited(Budget.LOGIN)
     public ResponseEntity<?> login(@RequestBody(required = false) JsonNode body, HttpServletRequest request) {
+        if (config.namedAccess()) return signIn(body, false);
         if (!auth.verifyPasscode(text(body, "passcode"))) {
             log.warn("failed staff login ip={}", request.getRemoteAddr());
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.error("Incorrect passcode"));
@@ -99,8 +105,33 @@ public class AuthController {
                 .body(ApiResponse.ok(Map.of("clinic_slug", config.clinicSlug(), "via", "recovery")));
     }
 
+    @PostMapping("/activate")
+    @RateLimited(Budget.LOGIN)
+    public ResponseEntity<?> activate(@RequestBody(required = false) JsonNode body) {
+        return signIn(body, true);
+    }
+
+    private ResponseEntity<?> signIn(JsonNode body, boolean activate) {
+        var login = named.signIn(field(body, "username"), field(body, "passcode"), field(body, "code"), activate);
+        return ResponseEntity.ok().header(HttpHeaders.SET_COOKIE, auth.sessionCookie(login.cookie()).toString())
+                .body(session(login.staff()));
+    }
+
+    private static String field(JsonNode body, String key) {
+        return body == null ? null : body.path(key).textValue();
+    }
+
+    @PostMapping("/active")
+    @StaffOnly(named = true)
+    @RateLimited(Budget.WRITE)
+    public ApiResponse<Long> active(@RequestAttribute(StaffSession.REQUEST_ATTRIBUTE) StaffSession staff) {
+        return ApiResponse.ok(named.active(staff));
+    }
+
     @PostMapping("/logout")
-    public ResponseEntity<?> logout() {
+    public ResponseEntity<?> logout(@CookieValue(name = AuthService.SESSION_COOKIE, required = false) String cookie,
+                                    @RequestHeader(name = "X-Staff-ID", required = false) String expectedUser) {
+        if (config.namedAccess()) named.logout(cookie, expectedUser);
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, auth.clearedCookie().toString())
                 .body(ApiResponse.ok(Map.of("signed_out", true)));
@@ -117,6 +148,11 @@ public class AuthController {
             data.put("email", staff.email());
         }
         data.put("recovery_available", auth.isRecoveryEnabled());
+        if (config.namedAccess()) {
+            data.put("role", staff.role());
+            data.put("username", staff.username());
+            data.put("idle_seconds", staff.remainingSeconds());
+        }
         return ApiResponse.ok(data);
     }
 

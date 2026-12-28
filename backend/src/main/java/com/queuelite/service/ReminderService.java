@@ -58,6 +58,7 @@ public class ReminderService {
 
         for (int index = 0; index < waiting.size(); index++) {
             Token token = waiting.get(index);
+            if (!token.notifyAllowed()) continue;
 
             // index is exactly how many waiting patients sit in front of this one.
             if (index == 0) {
@@ -81,6 +82,7 @@ public class ReminderService {
      * that mutation would message the wrong patient.
      */
     public Result run(Clinic clinic) {
+        if (clinic.paused(queue.now())) return new Result(0, 0);
         QueueState state = queue.state(clinic, true);
 
         // Drop what the channel cannot carry before claiming any of it.
@@ -118,7 +120,7 @@ public class ReminderService {
             try {
                 run(clinic);
             } catch (RuntimeException error) {
-                log.error("reminder pass failed: {}", error.getMessage());
+                log.error("reminder pass failed: {}", error.getClass().getSimpleName());
             }
         });
     }
@@ -146,9 +148,9 @@ public class ReminderService {
             // Hand the claim back so the next queue movement tries again. Losing
             // a patient's only notification is worse than one duplicate.
             try {
-                tokens.releaseReminder(token.id(), item.kind());
+                tokens.releaseReminder(token, item.kind());
             } catch (RuntimeException error) {
-                log.error("reminder release failed kind={}: {}", item.kind(), error.getMessage());
+                log.error("reminder release failed kind={}: {}", item.kind(), error.getClass().getSimpleName());
             }
             log.warn("reminder send failed, will retry on the next queue change token={} kind={}",
                     token.tokenNumber(), item.kind());
@@ -161,9 +163,9 @@ public class ReminderService {
     // means a patient may miss one message, not that the desk sees an error.
     private boolean claim(Token token, String kind) {
         try {
-            return tokens.claimReminder(token.id(), kind, queue.now());
+            return tokens.claimReminder(token, kind, queue.now());
         } catch (RuntimeException error) {
-            log.error("reminder claim failed kind={}: {}", kind, error.getMessage());
+            log.error("reminder claim failed kind={}: {}", kind, error.getClass().getSimpleName());
             return false;
         }
     }
