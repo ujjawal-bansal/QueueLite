@@ -124,17 +124,21 @@ Three runs per build in order base, revised, revised, base, base, revised. Each 
 
 The test counter measures `findForDay` only. It excludes other SQL including clinic resolution, locks, duplicate lookup, number lookup and reminder claims. The revised flow does 66% fewer full-list reads but took longer locally. Number allocation and duplicate checks now use focused queries. The receipt can reuse a post-commit reminder read. Serialization, validation and extra SQL carry costs. The 382 ms outlier also shows why these small samples cannot set an SLA. A later smoke run together with the browser IT also passed and recorded a registration p95 of 15.75 ms, further evidence of run-to-run variation. Next measure end-to-end percentiles with realistic database latency, key-bearing requests, opt-outs, simultaneous writes, pool wait and total SQL before tuning.
 
-**28 December integration with main.** The combined branch was tested locally with JDK 21, Node 24 and Chromium. The 70 distinct fixture cases comprise 68 existing scenarios and two new sign-in checks. The focused rerun also rechecked two of the original cases, counted only once. Shared-mode Google sign-in used a simulated callback and mocked verification. No Google account or real provider was contacted. The integration also checks that a cached clinic listing cannot mask a changed intake policy.
+## Release checks
+
+**28 December 2026.** The local results below cover the [clinic loading fix](https://github.com/ujjawal-bansal/QueueLite/pull/8) on JDK 21, Node 24 and Chromium. [GitHub CI](https://github.com/ujjawal-bansal/QueueLite/actions/runs/52321705857) passed the default Maven suite, frontend unit tests, lint and build. Browser journeys and the earlier performance diagnostic ran separately. Shared-mode Google sign-in used a simulated callback and mocked verification.
+
+[ClinicRolloutTest](../../backend/src/test/java/com/queuelite/integration/ClinicRolloutTest.java) reproduced the HTTP 500 on a populated schema at 006. With the fix, listing and ticket reads succeeded, attempts to change the queue returned HTTP 503, and a test registration succeeded after applying 007. The four additional browser cases cover retrying a failed listing, the public board, private ticket advice and disabled desk controls.
 
 | Check | Local result | What it exercises |
 |---|---|---|
-| Java default suite | 157 passed, none skipped | Queue arithmetic, REST, isolated Postgres, login, reporting data, follow-ups, reminder claims, migration, rollback, simulation |
+| Java default suite | 158 passed, none skipped | Queue arithmetic, REST, isolated Postgres, login, reporting data, follow-ups, reminder claims, migration, rollback, simulation |
 | Frontend unit | 54 passed | Form normalization, time handling, queue state, travel inputs and report cohorts |
-| Chromium with API fixtures | 70 passed | Offline and uncertain replies, idle lock, stale tab after a change of identity, two desks, Hindi, wide and narrow layouts, keyboard and accessibility checks |
+| Chromium with API fixtures | 74 passed | Offline and uncertain replies, idle lock, stale tab after a change of identity, two desks, Hindi, wide and narrow layouts, keyboard and accessibility checks |
 | Spring and Chromium together | 1 passed | Two independent contexts, invitation, consent, travel, pause, check-in, guarded call, completion and a measured 23-minute median. Five automated accessibility scans, a disconnected preview, mid-form pause and lost registration reply |
 | Named staff with Spring and Chromium | 1 passed | Independent manager and receptionist sessions, activation, token issuance, restricted routes, report export, activity privacy, disable and sign-out. Three automated accessibility scans and checks at 320, 390, 768, 941 and 1280 pixels |
 | Build checks | Passed | Lint and production Vite build. The 14 December npm production audit found zero issues after the routing dependency update. |
-| Separate HTTP diagnostic | Passed | 200 responses with status 201, 100 ticket responses with status 200 and one full-day read in each burst |
+| Earlier HTTP diagnostic before #8 | Passed | 200 responses with status 201, 100 ticket responses with status 200 and one full-day read in each burst |
 
 [StaffAccessTest](../../backend/src/test/java/com/queuelite/integration/StaffAccessTest.java) verifies server-side role denials, shared login and recovery isolation, rate limiting, one winner for simultaneous setup, revision conflicts, stale-tab denial, logout, revocation on two devices, idle and absolute expiry, redaction and rollback. A synthetic constraint failure during an activity insert left zero visits. The migration was applied twice and rollback refused after activity. The [manager screenshot](staff.png) contains synthetic identities and no setup code.
 

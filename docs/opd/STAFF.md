@@ -2,7 +2,9 @@
 
 [Engineering report](README.md) · [Rehearsal and rollback](PILOT.md) · [Test instructions](EVALUATION.md)
 
-**Review build · 28 December 2026.** At shift change, each receptionist signs out and the next person uses their own ID. If a patient asks who moved token 12, a manager can check the operator, action, visit day and number. Disabling one account leaves the other desks working. This feature is optional and has only been tested in isolation.
+**28 December 2026.** The Dev Eye Care deployment uses a shared passcode. [Migration 008](../../backend/sql/migrations/008_staff.sql) created the staff tables. Enabling individual sign-in also requires manager credentials and `STAFF_ACCESS_MODE=named`. The [rehearsal](#rehearse-with-a-disposable-clinic) used a disposable database.
+
+In named mode, each receptionist signs in with an individual ID. A manager can check who moved a token and revoke one person's access while the other desks keep working.
 
 ![Manager reviewing two synthetic staff IDs and the actions taken on token 1](staff.png)
 

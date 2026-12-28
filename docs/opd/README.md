@@ -1,10 +1,10 @@
 # QueueLite · OPD automation engineering report
 
-**28 December 2026 · Review build** · [Progress and handover](PROGRESS.md) · [Staff accounts](STAFF.md) · [Experiments and reproduction](EVALUATION.md) · [Costs, pilot and rollback](PILOT.md)
+**28 December 2026 · [Deployment status](../../README.md#deployment-status)** · [Progress and handover](PROGRESS.md) · [Staff accounts](STAFF.md) · [Experiments and reproduction](EVALUATION.md) · [Costs, pilot and rollback](PILOT.md)
 
 A person can now check whether the trip fits before giving their name or phone number, register at home through a private invitation, see a changing time range, plan the journey and check in at reception. The doctor can keep seeing people already present. In a busy synthetic day, average time waiting inside fell by 18.64 minutes. Capacity remained close to 78 completions per eight hours. The next decision is whether a clinic can make remote arrivals reliable enough without adding more work at reception.
 
-This is [PR #7](https://github.com/ujjawal-bansal/QueueLite/pull/7), a review branch that incorporates [frontend redesign #6](https://github.com/ujjawal-bansal/QueueLite/pull/6) and the subsequent main-branch updates through `be143b3`. Public routes were inspected read-only. Implementation evidence comes from source, automated tests, local browser sessions and synthetic schedules. No live clinic records, real messages, paid services, deployment or pilot were used. The screenshots below show a disposable clinic with simulated people and a controlled clock.
+The [frontend redesign #6](https://github.com/ujjawal-bansal/QueueLite/pull/6), [OPD automation #7](https://github.com/ujjawal-bansal/QueueLite/pull/7) and [clinic loading fix #8](https://github.com/ujjawal-bansal/QueueLite/pull/8) are merged. The release check confirmed that the deployed homepage and queue board loaded after migrations 007 and 008. The simulations and screenshots use a disposable clinic and fictional patients. A supervised pilot is still needed to measure outcomes at Dev Eye Care.
 
 **28 December integration.** Shared mode retains the optional Google allow-list. Named mode disables the shared login methods and requires an individually revocable server session. The public clinic listing keeps its 60-second cache. Live queue and registration decisions fetch current clinic policy, including after the writer acquires the clinic lock. The controller reuses the post-commit queue snapshot when available, preserving retry and arrival checks.
 
@@ -23,8 +23,9 @@ Evidence from larger institutions and vendor descriptions informs design. It can
 
 The reviewed code is React 19 with Vite, a Java 21 Spring Boot application and JDBC against PostgreSQL. Supabase can host the database. The API serves polling clients, with a short in-process cache and an optional WhatsApp channel. The existing primary unit of work was a desk-issued visit for one clinic, one doctor and one Indian calendar day. The redesign already had bilingual tracking, a public board, desk verification, late-patient controls, follow-ups and daily reporting.
 
-| Finding and consequence | Change on this branch | Verification or remaining gap |
+| Finding and consequence | Implemented change | Verification or remaining gap |
 |---|---|---|
+| Before migration 007, the API tried to read missing queue columns when loading the public clinic listing. | Detect the available columns, preserve existing reads and block queue changes until the required safeguards are present. | [Upgrade test](../../backend/src/test/java/com/queuelite/integration/ClinicRolloutTest.java) covers a populated 006 database, blocked writes and recovery after 007. |
 | A browser could verify a queue just before another desk changed it. A second call could then advance the wrong person. | Lock the clinic row and compare the selected next and active IDs plus revisions inside the transaction. Completing the previous visit and starting the next share one timestamp. | The same two-desk confirmation produced one success and one conflict. Older unguarded clients still need retirement. |
 | A lost response made re-registration ambiguous. A duplicate check on screen could race another desk. | Reuse a request UUID, return the same visit on a matching retry, check active same-name and phone under lock and allow a deliberate staff exception. | 12 simultaneous retries issued a single token and one recorded issuance. A refreshed form can lose its key. Inspect the desk before re-entering. |
 | A waiting token represented presence. Entering everyone early would block people physically present. | Separate reserved, arrived and cancelled states. Only checked-in waiting people enter normal selection. | Expiry, single redemption, order after a late arrival and staff-only check-in tested. No identity verification service. |
@@ -148,12 +149,12 @@ Paths here follow `/api/clinics/{slug}`. [ClinicsController](../../backend/src/m
 | `POST /join/preview` | Valid unredeemed invitation only. Returns public clinic details, a new arrival forecast, expiry and timing flags. A separate preview budget protects join availability. The final join revalidates everything under the lock. |
 | `POST /join` | Private code, request UUID, patient name, mobile and explicit consent. Returns only ticket ID and number. The live code and same key can recover a lost response with matching details until expiry. |
 | `POST /tokens` | Staff. Send `request_id` for idempotency. A matching retry returns 200 and `replayed`, initial creation returns 201. `separate` confirms an intentional second matching visit. `notify_allowed` defaults to false. |
-| `GET /queue/today` | Staff. Includes visit revisions, expected arrivals, daily capacity, pause, closure, policy version and messaging capability. |
+| `GET /queue/today` | Staff. Includes `queue_read_only`, visit revisions, expected arrivals, daily capacity, pause, closure, policy version and messaging capability. |
 | `POST /availability` | Staff. Send `action` of `pause`, `resume`, `close` or `open` and the observed `policy_version`. Manual reopening cannot bypass the configured daily cap. |
 | `PATCH /tokens/{id}/check-in` or `/cancel` | Staff. Send the reservation revision. Cancelling stops at the pre-arrival stage. |
 | `POST /call-next` | Staff. Send `expected_next`, `expected_current` (may be null), `revision` and `current_revision` for an active consultation. The updated desk does this automatically. |
 | `PATCH /tokens/{id}/done`, `/no-show`, `/restore` or `/push-back` | Staff. The desk supplies the observed revision. Deferrals accept 1–50 places. |
-| `GET /board` and `GET /tokens/{id}` | Public numeric lookup and private visit tracker. Eligible forecasts have `as_of`, `earliest_ready_at`, `estimated_ready_at`, `latest_ready_at`, `missed_window`, `paused_until` and `estimate_after_closing`. |
+| `GET /board` and `GET /tokens/{id}` | Public numeric lookup and private visit tracker. Both responses include `queue_read_only`. Eligible forecasts have `as_of`, `earliest_ready_at`, `estimated_ready_at`, `latest_ready_at`, `missed_window`, `paused_until` and `estimate_after_closing`. |
 | `POST /tokens/{id}/mute` | Holder of today's private link may disable automated updates. The link cannot enable them. |
 
 A 409 means the requested transition or registration is incompatible with current state. Refresh and reconcile before retrying. Shared mode still accepts legacy empty call-next requests and optional revisions. Named mode requires versions for call-next and visit changes. The explicit call-in API can select a particular waiting patient. Named mode limits that override to the manager and records the target. Review its use before a pilot.

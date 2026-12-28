@@ -1,6 +1,6 @@
 # QueueLite web app
 
-React 19 and Vite power the reception desk, patient tracking page and public board. Follow the [backend setup](../README.md#java-and-react-development-servers) first. Use a local test database and fictional patient details.
+React 19 and Vite power the reception desk, private registration, bilingual patient tracker and public queue board. See the [deployment status](../README.md#deployment-status) for the hosted app. For development, follow the [backend setup](../README.md#java-and-react-development-servers) first and use fictional visits in a local test database.
 
 ## Run locally
 
@@ -8,7 +8,7 @@ From `frontend/`, use Node.js 22.12+ and npm.
 
 ```bash
 npm ci
-cp .env.example .env
+cp -n .env.example .env
 npm run dev
 ```
 
@@ -22,6 +22,8 @@ The [API client](src/api/queue.js) distinguishes an empty value from a missing v
 | `VITE_API_BASE_URL=` | To the same origin. The [Vite dev proxy](vite.config.js) forwards `/api` to port 3001. |
 
 Leaving the variable unset causes the client to reject requests. For a separate deployment, review [vercel.json](vercel.json) before building. Its rewrite targets the live clinic API.
+
+If the clinic listing loads but the board shows “Queue updates are paused”, check `queue_read_only` in the board response. See [troubleshooting](../README.md#troubleshooting-the-deployed-app) before changing the frontend configuration.
 
 ## Checks
 
