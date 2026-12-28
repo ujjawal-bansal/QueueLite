@@ -8,6 +8,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 /**
@@ -56,6 +57,13 @@ public class ClinicService {
             throw ApiException.notFound("Clinic not found");
         }
         return find(slug).orElseThrow(() -> ApiException.notFound("Clinic not found"));
+    }
+
+    static void requireQueueUpdates(Clinic clinic) {
+        if (clinic.queueReadOnly()) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Queue updates are temporarily unavailable. Please check with reception.");
+        }
     }
 
     public Clinic configured() {

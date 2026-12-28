@@ -39,6 +39,7 @@ function FollowUpsPage() {
   const { slug } = useParams()
   const mountedRef = useRef(false)
   const [followUps, setFollowUps] = useState([])
+  const [readOnly, setReadOnly] = useState(false)
   const [clinic, setClinic] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -57,6 +58,7 @@ function FollowUpsPage() {
       ])
 
       if (mountedRef.current) {
+        setReadOnly(!!data.queue_read_only)
         setFollowUps(data.follow_ups)
         setClinic(clinicData)
         setLoadError('')
@@ -172,6 +174,7 @@ function FollowUpsPage() {
           {loadError}
         </Notice>
       )}
+      {readOnly && <Notice>Follow-ups are read only while queue updates are paused.</Notice>}
       {conflict && <Notice>{conflict}</Notice>}
       {pendingId && (
         <p className="feedback" role="status">
@@ -260,7 +263,7 @@ function FollowUpsPage() {
                   <button
                     type="button"
                     className="restore-button"
-                    disabled={Boolean(pendingId || loadError || isLoading)}
+                    disabled={Boolean(readOnly || pendingId || loadError || isLoading)}
                     onClick={() => setChoice({ item: followUp, action: 'done' })}
                   >
                     <Check />
@@ -269,7 +272,7 @@ function FollowUpsPage() {
                   <button
                     type="button"
                     className="no-show-button"
-                    disabled={Boolean(pendingId || loadError || isLoading)}
+                    disabled={Boolean(readOnly || pendingId || loadError || isLoading)}
                     onClick={() => setChoice({ item: followUp, action: 'cancel' })}
                   >
                     Cancel

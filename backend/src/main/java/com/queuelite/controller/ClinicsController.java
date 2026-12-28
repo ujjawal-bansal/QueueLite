@@ -104,6 +104,7 @@ public class ClinicsController {
 
         Map<String, Object> board = new LinkedHashMap<>();
         board.put("clinic", clinic.toPublic());
+        board.put("queue_read_only", clinic.queueReadOnly());
         board.put("paused_until", clinic.paused(queue.now()) ? clinic.pausedUntil() : null);
         board.put("registration_closed", queue.today().equals(clinic.closedOn()) || atCapacity(state));
         board.put("current_token_number", state.currentTokenNumber());
@@ -176,6 +177,7 @@ public class ClinicsController {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("token", publicToken);
         data.put("clinic", clinic.toPublic());
+        data.put("queue_read_only", clinic.queueReadOnly());
         data.put("current_token_number", state.currentTokenNumber());
         data.put("waiting_count", state.waitingCount());
         WaitWindow.describe(data, clinic, state, token, queue.now());
@@ -193,6 +195,7 @@ public class ClinicsController {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("tokens", state.tokens());
         data.put("clinic", clinic.toPublic());
+        data.put("queue_read_only", clinic.queueReadOnly());
         data.put("current_token_number", state.currentTokenNumber());
         data.put("waiting_count", state.waitingCount());
         data.put("seen_count", state.seenCount());
@@ -210,8 +213,8 @@ public class ClinicsController {
         data.put("pace_source", state.paceSource());
         data.put("reminder_lead_patients", config.reminderLeadPatients());
         // Configured is not the same as deliverable.
-        data.put("auto_reminders", notifier.isWhatsAppEnabled() && notifier.canSendHeadsUp());
-        data.put("messaging_enabled", notifier.isWhatsAppEnabled());
+        data.put("auto_reminders", !clinic.queueReadOnly() && notifier.isWhatsAppEnabled() && notifier.canSendHeadsUp());
+        data.put("messaging_enabled", !clinic.queueReadOnly() && notifier.isWhatsAppEnabled());
         return ApiResponse.ok(data);
     }
 

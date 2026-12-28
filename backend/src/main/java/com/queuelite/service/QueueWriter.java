@@ -54,7 +54,9 @@ public class QueueWriter {
     private Clinic lock(Clinic clinic) {
         db.sql("select id from clinics where id=:id for update")
                 .param("id", clinic.id()).query(UUID.class).single();
-        return clinics.resolve(clinic.slug());
+        Clinic current = clinics.resolve(clinic.slug());
+        ClinicService.requireQueueUpdates(current);
+        return current;
     }
 
     public record Registration(String name, String phone, UUID key, boolean notifyAllowed,
@@ -122,6 +124,7 @@ public class QueueWriter {
     // The eventual join still validates the invitation and limits under the clinic lock.
     @Transactional(readOnly = true)
     public JourneyPreview preview(Clinic clinic, UUID code) {
+        ClinicService.requireQueueUpdates(clinic);
         Instant now = queue.now();
         Instant expiry = db.sql("""
                 select expires_at from opd_invites

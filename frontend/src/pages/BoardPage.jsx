@@ -85,6 +85,7 @@ export default function BoardPage() {
       inputRef.current?.focus()
       return
     }
+    if (board?.queue_read_only) return
     if (number === lookup) retry()
     else setLookup(number)
   }
@@ -104,11 +105,12 @@ export default function BoardPage() {
 
   const current = board?.current_token_number
   const recent = board?.recently_called?.filter((n) => n !== current) || []
-  const stale = error || retrying
+  const readOnly = board?.queue_read_only
+  const stale = error || retrying || readOnly
   const result = matches ? board?.lookup : null
   const modeLabel = full ? t.exit : t.enter
   const status =
-    error === 404
+    error === 404 || readOnly
       ? t.unavailable
       : error === 'offline'
         ? t.offline
@@ -145,7 +147,7 @@ export default function BoardPage() {
       </header>
       {stale && (
         <Notice label={t.retry} retry={loading || error === 'offline' ? null : retry}>
-          {error === 404 ? t.missing : t.stale(formatClock(updated))}
+          {error === 404 ? t.missing : readOnly ? t.maintenance : t.stale(formatClock(updated))}
         </Notice>
       )}
       <div className="board-stage">
@@ -217,7 +219,7 @@ export default function BoardPage() {
               />
               <button
                 className="primary-button"
-                disabled={!input.trim() || (loading && lookup === tokenNumber(input))}
+                disabled={readOnly || !input.trim() || (loading && lookup === tokenNumber(input))}
               >
                 {t.check} <ArrowRight />
               </button>

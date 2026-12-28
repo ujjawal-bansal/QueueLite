@@ -42,6 +42,7 @@ export default function Registration({
   inputRef,
   busy,
   adding,
+  readOnly,
   messaging,
   update,
   onSubmit,
@@ -64,7 +65,7 @@ export default function Registration({
             value={form.patientName}
             placeholder="Full name"
             onChange={(e) => update('patientName', e.target.value)}
-            readOnly={adding}
+            readOnly={adding || readOnly}
             minLength={2}
             maxLength={80}
             required
@@ -86,7 +87,7 @@ export default function Registration({
               value={form.patientPhone}
               placeholder="10-digit number"
               inputMode="numeric"
-              readOnly={adding}
+              readOnly={adding || readOnly}
               onChange={(e) => update('patientPhone', localPhone(e.target.value))}
               required
               aria-invalid={!!errors.patientPhone}

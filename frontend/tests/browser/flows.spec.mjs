@@ -321,3 +321,16 @@ test('the board ignores a slow earlier lookup and hides all names', async ({ pag
     expect(content).not.toContain(t.patient_phone)
   }
 })
+
+test('the desk explains maintenance and disables edits while keeping existing visits visible', async ({ page }) => {
+  const state = await mockClinic(page, { readOnly: true })
+  await page.goto(desk)
+  await expect(page.getByRole('alert')).toContainText('migration 007')
+  await expect(button(page, 'Calls paused')).toBeDisabled()
+  await expect(button(page, 'Add to queue')).toBeDisabled()
+  await expect(page.getByLabel('Patient name')).not.toBeEditable()
+  await page.goto(desk + '/follow-ups')
+  await expect(page.getByRole('alert')).toContainText('read only')
+  await expect(button(page, 'Came back').first()).toBeDisabled()
+  expect(state.calls.every((call) => call.startsWith('GET '))).toBe(true)
+})

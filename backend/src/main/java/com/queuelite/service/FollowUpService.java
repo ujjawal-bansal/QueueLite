@@ -41,6 +41,7 @@ public class FollowUpService {
 
     /** Records a follow-up against one of today's visits. */
     public FollowUp schedule(Clinic clinic, UUID tokenId, long days, String note) {
+        ClinicService.requireQueueUpdates(clinic);
         Token token = queue.todayTokens(clinic.id(), false).stream()
                 .filter(candidate -> candidate.id().equals(tokenId))
                 .findFirst()
@@ -70,6 +71,7 @@ public class FollowUpService {
     }
 
     public FollowUp setStatus(Clinic clinic, UUID followUpId, String status, String logMessage) {
+        ClinicService.requireQueueUpdates(clinic);
         Token token = transactions.execute(tx -> {
             Token result = tokens.setFollowUpStatus(clinic.id(), followUpId, status)
                     .orElseThrow(() -> ApiException.notFound("Follow-up not found"));
