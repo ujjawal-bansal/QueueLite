@@ -1,8 +1,8 @@
-# From review branch to a measured clinic pilot
+# From deployment to a supervised clinic pilot
 
 [Engineering report](README.md) · [Experiments](EVALUATION.md) · [Progress](PROGRESS.md)
 
-**Decision on 13 December 2026 — keep this build in isolated review.** Dev Eye Care, Moradabad is a proposed first partner. No participation, outcomes, deployment or operating budget have been assumed.
+**28 December 2026.** QueueLite is deployed for Dev Eye Care in Moradabad. The [release checks](../../README.md#deployment-status) cover the public pages and database upgrade. Patient participation, measured clinic outcomes, messaging delivery and an operating budget remain unverified. The following plan describes a proposed pilot.
 
 ## Cost of one month
 
@@ -61,7 +61,7 @@ The clinic would set the final thresholds. Actual effects are unknown. Review at
 
 ## Release and rollback runbook
 
-These instructions describe a future authorized rollout. No production commands were executed. Use a new synthetic database and a private preview with separate secrets and a recording notifier for every rehearsal. A frontend preview pointing to the production API is unsuitable.
+The Dev Eye Care database already has migrations 007 and 008. For another installation, check its schema and apply only outstanding migrations. Use a disposable database and a private preview with separate secrets and a recording notifier for rehearsals. A frontend preview pointing to the production API is unsuitable.
 
 1. **Preflight.** Confirm migration 006 and a working restore of a recent encrypted backup. Document current versions, active clients, operator roles and the last issued number. Inspect duplicate in-progress visits per clinic and day, inconsistent dates and legacy positions above the highest issued number. Ask the clinic to reconcile anomalies. The migration refuses duplicates. Verify that previous automatic messaging is disabled before any rollback.
 2. **Rehearse.** Run [the test sequence](EVALUATION.md) and rehearse interrupted submissions and unsuccessful rollback. For a completely new synthetic instance use [schema.sql](../../backend/sql/schema.sql). For an existing 006 copy stop all writers including older clients, integrations and jobs, then apply [007_opd.sql](../../backend/sql/migrations/007_opd.sql) once with stop-on-error. It is transactional, with a five-second lock wait limit. Abort on a lock or constraint failure. Verify columns, check constraints, both unique indexes, invite digest storage, grants and row security. If an isolated rehearsal already used an earlier draft of 007, rerun the current idempotent 007 to add `passed_at_check_in` before starting this server. Leave historical values null. There is no need to reissue historic visits. Apply [008_staff.sql](../../backend/sql/migrations/008_staff.sql) before enabling individual sign-in. Verify manager and reception workflows with a disposable clinic.

@@ -1,31 +1,40 @@
 # QueueLite
 
-> **OPD automation review · [PR #7](https://github.com/ujjawal-bansal/QueueLite/pull/7)**
-> [Engineering report](docs/opd/README.md) · [Staff access](docs/opd/STAFF.md) · [Experiments and tests](docs/opd/EVALUATION.md) · [Pilot and rollback](docs/opd/PILOT.md)
-> The live links below point to the existing deployment. Use an isolated database, separate credentials and a recording notifier for review.
-
 [![CI](https://github.com/ujjawal-bansal/QueueLite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ujjawal-bansal/QueueLite/actions/workflows/ci.yml)
 **Java 21 · Spring Boot 3.5 · React 19 · Vite · PostgreSQL**
 
-QueueLite manages the walk-in queue at **Dev Eye Care in Moradabad, India**. Reception issues a numbered token and shares a tracking link. Patients can see how many people are ahead and when to return, even if they leave the waiting room.
+QueueLite manages a single doctor's outpatient queue. Reception can issue a walk-in token or invite a patient to register from home. Patients can track their turn in English or Hindi, estimate when to leave and check in at reception. The doctor calls patients who are present.
 
-[Open the live board](https://queuelite.vercel.app/board/dev-eye-care) · [Clinic home](https://queuelite.vercel.app/) · [Run locally](#run-locally) · [Architecture](#architecture) · [Tests](#testing) · [API](#api)
+[Clinic home](https://queuelite.vercel.app/) · [Live queue board](https://queuelite.vercel.app/board/dev-eye-care) · [Staff sign-in](https://queuelite.vercel.app/staff/dev-eye-care) · [Run locally](#run-locally) · [Architecture](#architecture) · [Tests](#testing) · [API](#api)
 
-![QueueLite reception desk showing the current visit, next patient, waiting list and registration form](frontend/docs/screens/after-desk-1440.png)
+## Deployment status
 
-*The screenshot uses synthetic patient data. The live board is public. Use the local setup to try staff actions.*
+**Dev Eye Care, Moradabad · Verified 28 December 2026.** The homepage and public queue loaded in Chrome. At the time of the check, the board reported `queue_read_only: false` and `registration_closed: false`.
+
+| Area | Release status |
+|---|---|
+| Application | [OPD automation #7](https://github.com/ujjawal-bansal/QueueLite/pull/7) and [clinic loading fix #8](https://github.com/ujjawal-bansal/QueueLite/pull/8) merged and deployed. [CI passed](https://github.com/ujjawal-bansal/QueueLite/actions/runs/52321705857). |
+| Database | Supabase migrations [007](backend/sql/migrations/007_opd.sql) and [008](backend/sql/migrations/008_staff.sql) are applied. They cover queue controls, invitations, staff accounts, sessions and activity history. |
+| Staff access | The deployed desk uses a shared passcode. [Individual manager and reception accounts](docs/opd/STAFF.md) require separate configuration. |
+| WhatsApp | The API reports WhatsApp as its configured channel. End-to-end delivery still needs an authorized test. |
+
+**Before a clinic pilot**, rehearse backup recovery and agree on consent and retention procedures. The [evaluation](docs/opd/EVALUATION.md) uses synthetic visits. Validate wait estimates during supervised shifts. See the [pilot checklist](docs/opd/PILOT.md) and [remaining work](docs/opd/PROGRESS.md#work-in-priority-order).
+
+![Reception desk with walk-in registration, invitation controls, expected arrivals and the waiting list](docs/opd/reception.png)
+
+*The screenshot uses fictional visitors. Use the [local setup](#run-locally) for practice. The links at the top open the live clinic.*
 
 ## A visit from start to finish
 
 | Step | What happens |
 |---|---|
-| 1. Register | Reception can issue a walk-in token or send a private, single-use invitation. An invited patient checks travel time, consents and registers from home. A preview takes no place in line. |
+| 1. Register | Reception issues a walk-in token or selects **Invite patient** to share a private link or QR code. The invitation expires after 15 minutes or at closing, whichever comes first. Patients can preview travel advice before registering. A successful registration reserves their place. |
 | 2. Track the queue | Patients open their link in English or Hindi. Anyone with a printed number can check the [public board](https://queuelite.vercel.app/board/dev-eye-care), which accepts both `45` and `४५`. TV mode clears the lookup and hides the search form and clinic contact links. |
 | 3. Arrive | Reception verifies the reservation and checks in the visitor. Only people present can be called. A visitor whose turn has passed joins behind those already waiting. |
 | 4. Call the next patient | The desk shows the current and next visits together. If a patient misses a call, staff can put them back a few places down without changing their printed number. |
 | 5. Close the visit | Staff can schedule a follow-up. In named mode the manager can review the day's report and export a CSV. |
 
-[Patient ticket](frontend/docs/screens/after-patient-390.png) · [Hindi lookup](frontend/docs/screens/after-lookup-hi-390.png) · [TV mode](frontend/docs/screens/after-tv-hi-1920.png) · [Daily report](frontend/docs/screens/after-report-1440.png) · [Design notes](frontend/docs/redesign.md)
+[Hindi registration](docs/opd/registration-hi.png) · [Travel warning](docs/opd/trip-warning.png) · [Patient ticket](frontend/docs/screens/after-patient-390.png) · [TV mode](frontend/docs/screens/after-tv-hi-1920.png) · [Daily report](docs/opd/report.png) · [Design notes](frontend/docs/redesign.md)
 
 ## Architecture
 
@@ -40,7 +49,7 @@ flowchart TD
     WA -->|"Signed webhooks"| API
 ```
 
-The hosted frontend runs on Vercel and proxies API calls to Render. The [Docker image](Dockerfile) can also serve the compiled React app and API together. Only the backend connects to PostgreSQL.
+The hosted frontend runs on Vercel and proxies API calls to Spring Boot on Render. The backend connects to PostgreSQL on Supabase through JDBC. The [Docker image](Dockerfile) can also serve the compiled React app and API together. The [engineering report](docs/opd/README.md#architecture-and-data-flow) covers registration, queue ordering and visit state transitions.
 
 ### How the queue works
 
@@ -119,7 +128,7 @@ Open [localhost:5173](http://localhost:5173). The [frontend example](frontend/.e
 
 ## Testing
 
-See [the evaluation report](docs/opd/EVALUATION.md) for the local results, the separate browser and integration runs, and the synthetic workloads. [PR #7](https://github.com/ujjawal-bansal/QueueLite/pull/7) tracks hosted checks.
+**28 December 2026 release checks.** The local run passed 158 Java tests, 54 frontend unit tests, 74 Chromium scenarios with API fixtures and two browser journeys against Spring Boot and disposable PostgreSQL. [GitHub CI](.github/workflows/ci.yml) runs the default Java suite, frontend unit tests, lint and the production build. Browser journeys and performance measurements run separately. See the [evaluation report](docs/opd/EVALUATION.md) for results and [reproduction instructions](docs/opd/EVALUATION.md#reproduction).
 
 From the repository root, run each command independently.
 
@@ -130,7 +139,7 @@ From the repository root, run each command independently.
 
 | Suite | What it checks |
 |---|---|
-| [Backend integration](backend/src/test/java/com/queuelite/integration) | A simulated 100-patient day, concurrent token issuance, IST midnight, staff access, tracking, follow-ups and reminder retries |
+| [Backend integration](backend/src/test/java/com/queuelite/integration) | The [006 to 007 upgrade](backend/src/test/java/com/queuelite/integration/ClinicRolloutTest.java), a simulated 100-patient day, concurrent token issuance, IST midnight, staff access, tracking, follow-ups and reminder retries |
 | [Backend services](backend/src/test/java/com/queuelite/service) | Queue ordering, wait estimates, cache expiry, signed sessions and Google account checks |
 | [Frontend](frontend/tests) | Hindi and English inputs, ticket states, queue updates, registration, report calculations and CSV escaping |
 
@@ -140,6 +149,12 @@ For the [Chromium scenarios](frontend/tests/browser), install frontend dependenc
 
 ```bash
 (cd frontend && npx playwright install chromium && npm run test:browser)
+```
+
+After the fixture suite exits, run the shared and named staff journeys. These tests also use port 4178.
+
+```bash
+(cd backend && ./mvnw -B -Dtest=ClinicBrowserIT,NamedBrowserIT test)
 ```
 
 ## Configuration
@@ -226,7 +241,7 @@ The routes below use `/api` as their prefix. Replace `:slug` with the configured
 - **Tracking links.** Anyone with the full URL can open the ticket. Active same-day tickets can display the first name. The API omits patient phone numbers. Treat the link and its QR code as private.
 - **Staff records.** The desk and CSV export include patient names and phone numbers. Restrict access to downloaded reports. The [exporter](frontend/src/lib/report.js) escapes cells that could be interpreted as spreadsheet formulas.
 - **Logs.** Request paths can contain tracking IDs. The console notifier can print tracking URLs. Restrict access to logs and use synthetic records for local testing.
-- **Rate limits.** The API groups requests by client address and action. The limits are 30 sign-in attempts per 15 minutes, 10 recovery attempts per hour, 240 writes per minute and 3,000 public reads per minute. Clients behind a proxy may share a limit.
+- **Rate limits.** The API groups requests by client address and action. The [request limits](backend/src/main/java/com/queuelite/security/RateLimiter.java) allow 30 sign-in attempts per 15 minutes and 10 recovery attempts per hour. Per-minute limits are 120 invitation previews, 40 joins, 240 other rate-limited writes and 3,000 public reads. Clients behind a proxy may share a limit.
 
 ## Deployment
 
@@ -234,6 +249,15 @@ The routes below use `/api` as their prefix. Replace `:slug` with the configured
 2. **API.** Build the root [Dockerfile](Dockerfile) or use the [Render Blueprint](render.yaml). Set the database URL, staff credentials and public frontend origin. The Blueprint selects WhatsApp, so switch to `console` if you are deploying without messaging credentials.
 3. **Frontend.** Serve the bundled UI from the API image or deploy `frontend/` to Vercel. For a separate deployment, update the API destination in [vercel.json](frontend/vercel.json) to your own backend before testing. The checked-in rewrite points to the live clinic.
 4. **Verify.** Check [API health](https://queuelite-api.onrender.com/api/health), then open `/api/clinic` and `/api/clinics/:slug/board` through the frontend host. Health checks the process alone. Confirm the expected listing, a successful board read and `queue_read_only: false` before accepting patients.
+
+### Troubleshooting the deployed app
+
+| What you see | What to check |
+|---|---|
+| “Opening the clinic…” | The Render service may be starting. Allow up to a minute for automatic retries, then check [health](https://queuelite.vercel.app/api/health). |
+| “Clinic information is temporarily unavailable” | Check the [clinic listing](https://queuelite.vercel.app/api/clinic) through the same host. If health succeeds but the listing fails, verify the database connection, `CLINIC_SLUG` and schema version in the API environment. |
+| “Queue updates are paused” | Check the [board response](https://queuelite.vercel.app/api/clinics/dev-eye-care/board). `queue_read_only: true` indicates the compatibility mode below. A future `paused_until` is a temporary pause in calls. `registration_closed` indicates closed intake or a full day. |
+| No registration form on the homepage | Remote registration requires a private invitation from reception. The homepage links to the public board and staff sign-in. |
 
 ### If the API is deployed before migration 007
 
