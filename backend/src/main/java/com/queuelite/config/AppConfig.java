@@ -43,6 +43,9 @@ public final class AppConfig {
     private final String clinicSlug;
     private final String sessionSecret;
     private final String staffPasscodeHash;
+    private final boolean namedAccess;
+    private final String managerId;
+    private final String managerHash;
     private final double sessionTtlHours;
     private final String staffRecoveryCodeHash;
     private final String notifier;
@@ -89,7 +92,24 @@ public final class AppConfig {
 
         this.sessionSecret = env.required("SESSION_SECRET", true,
                 "random 32+ char string; run `./mvnw -q spring-boot:run -Dspring-boot.run.arguments=generate-secrets`");
-        this.staffPasscodeHash = env.required("STAFF_PASSCODE_HASH", true,
+        String mode = env.optional("STAFF_ACCESS_MODE", "shared");
+        if (!mode.equals("shared") && !mode.equals("named"))
+            problems.add("STAFF_ACCESS_MODE must be shared or named");
+        namedAccess = mode.equals("named");
+        managerId = env.optional("STAFF_MANAGER_ID", "");
+        managerHash = env.optional("STAFF_MANAGER_HASH", "");
+        if (namedAccess) {
+            if (!managerId.matches("[a-z][a-z0-9._-]{2,31}"))
+                problems.add("STAFF_MANAGER_ID must be a 3–32 character lowercase staff ID");
+            if (!managerHash.matches("scrypt[$][a-f0-9]{32}[$][a-f0-9]{128}"))
+                problems.add("STAFF_MANAGER_HASH must come from hash-manager");
+            if (!managerHash.isEmpty() && (managerHash.equals(env.raw("STAFF_PASSCODE_HASH"))
+                    || managerHash.equals(env.raw("STAFF_RECOVERY_CODE_HASH"))))
+                problems.add("Use a separate STAFF_MANAGER_HASH");
+        } else if (!managerId.isEmpty() || !managerHash.isEmpty()) {
+            problems.add("Set STAFF_ACCESS_MODE=named when manager credentials are present");
+        }
+        this.staffPasscodeHash = env.required("STAFF_PASSCODE_HASH", !namedAccess,
                 "run the hash-passcode tool and paste the result");
         this.sessionTtlHours = env.number("SESSION_TTL_HOURS", "12", problems,
                 "SESSION_TTL_HOURS must be a positive number").doubleValue();
@@ -136,7 +156,7 @@ public final class AppConfig {
 
         // The most likely mistake by far is pasting the code where the hash
         // belongs, so say that.
-        if (!staffRecoveryCodeHash.isEmpty()) {
+        if (!namedAccess && !staffRecoveryCodeHash.isEmpty()) {
             String[] parts = staffRecoveryCodeHash.split("\\$", -1);
             if (parts.length != 3 || !parts[0].equals("scrypt") || parts[2].length() != 128) {
                 problems.add("STAFF_RECOVERY_CODE_HASH is malformed - it must be the "
@@ -259,6 +279,9 @@ public final class AppConfig {
     public List<String> extraAllowedOrigins() { return extraAllowedOrigins; }
     public String clinicSlug() { return clinicSlug; }
     public String sessionSecret() { return sessionSecret; }
+    public boolean namedAccess() { return namedAccess; }
+    public String managerId() { return managerId; }
+    public String managerHash() { return managerHash; }
     public String staffPasscodeHash() { return staffPasscodeHash; }
     public double sessionTtlHours() { return sessionTtlHours; }
     public String staffRecoveryCodeHash() { return staffRecoveryCodeHash; }

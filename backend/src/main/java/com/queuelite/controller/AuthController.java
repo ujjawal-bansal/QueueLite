@@ -8,6 +8,8 @@ import com.queuelite.security.RateLimited;
 import com.queuelite.security.RateLimiter.Budget;
 import com.queuelite.security.StaffOnly;
 import com.queuelite.service.AuthService;
+import com.queuelite.service.NamedAccess;
+import org.springframework.web.bind.annotation.CookieValue;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -32,7 +34,10 @@ public class AuthController {
     private final AuthService auth;
     private final AppConfig config;
 
-    public AuthController(AuthService auth, AppConfig config) {
+    private final NamedAccess named;
+
+    public AuthController(AuthService auth, AppConfig config, NamedAccess named) {
+        this.named = named;
         this.auth = auth;
         this.config = config;
     }
@@ -40,6 +45,7 @@ public class AuthController {
     @PostMapping("/login")
     @RateLimited(Budget.LOGIN)
     public ResponseEntity<?> login(@RequestBody(required = false) JsonNode body, HttpServletRequest request) {
+        if (config.namedAccess()) return signIn(body, false);
         if (!auth.verifyPasscode(text(body, "passcode"))) {
             log.warn("failed staff login ip={}", request.getRemoteAddr());
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.error("Incorrect passcode"));
@@ -78,8 +84,32 @@ public class AuthController {
                 .body(ApiResponse.ok(Map.of("clinic_slug", config.clinicSlug(), "via", "recovery")));
     }
 
+    @PostMapping("/activate")
+    @RateLimited(Budget.LOGIN)
+    public ResponseEntity<?> activate(@RequestBody(required = false) JsonNode body) {
+        return signIn(body, true);
+    }
+
+    private ResponseEntity<?> signIn(JsonNode body, boolean activate) {
+        var login = named.signIn(field(body, "username"), field(body, "passcode"), field(body, "code"), activate);
+        return ResponseEntity.ok().header(HttpHeaders.SET_COOKIE, auth.sessionCookie(login.cookie()).toString())
+                .body(session(login.staff()));
+    }
+
+    private static String field(JsonNode body, String key) {
+        return body == null ? null : body.path(key).textValue();
+    }
+
+    @PostMapping("/active")
+    @StaffOnly(named = true)
+    @RateLimited(Budget.WRITE)
+    public ApiResponse<Long> active(@RequestAttribute(StaffSession.REQUEST_ATTRIBUTE) StaffSession staff) {
+        return ApiResponse.ok(named.active(staff));
+    }
+
     @PostMapping("/logout")
-    public ResponseEntity<?> logout() {
+    public ResponseEntity<?> logout(@CookieValue(name = AuthService.SESSION_COOKIE, required = false) String cookie) {
+        if (config.namedAccess()) named.logout(cookie);
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, auth.clearedCookie().toString())
                 .body(ApiResponse.ok(Map.of("signed_out", true)));
@@ -93,6 +123,11 @@ public class AuthController {
         data.put("clinic_slug", staff.clinic());
         data.put("via", staff.via() == null ? "passcode" : staff.via());
         data.put("recovery_available", auth.isRecoveryEnabled());
+        if (config.namedAccess()) {
+            data.put("role", staff.role());
+            data.put("username", staff.username());
+            data.put("idle_seconds", staff.remainingSeconds());
+        }
         return ApiResponse.ok(data);
     }
 

@@ -305,7 +305,7 @@ public class ClinicsController {
     }
 
     @PatchMapping("/clinics/{slug}/tokens/{tokenId}/call-in")
-    @StaffOnly
+    @StaffOnly(manager = true)
     @RateLimited(Budget.WRITE)
     public ApiResponse<Token> callIn(@PathVariable String slug, @PathVariable String tokenId) {
         return ApiResponse.ok(tokens.call(clinics.resolve(slug), Requests.uuid(tokenId, "Token not found"), null));
@@ -323,6 +323,9 @@ public class ClinicsController {
                     body.get("expected_current").isNull() ? null : uuid(body, "expected_current"),
                     version(body, "revision"), version(body, "current_revision"));
         }
+        if (config.namedAccess() && (expected == null || expected.revision() == null
+                || (expected.current() != null && expected.currentRevision() == null)))
+            throw ApiException.badRequest("Refresh the queue before calling.");
         return ApiResponse.ok(tokens.call(clinics.resolve(slug), null, expected));
     }
 
@@ -335,6 +338,8 @@ public class ClinicsController {
         Long places = Requests.wholeNumber(body == null ? null : body.get("places"));
         if ("push-back".equals(action) && (places == null || places < 1 || places > 50))
             throw ApiException.badRequest("places must be a whole number between 1 and 50");
+        if (config.namedAccess() && version(body, "revision") == null)
+            throw ApiException.badRequest("Refresh the queue before making a change.");
         String target = switch (action) {
             case "no-show" -> Token.NO_SHOW;
             case "restore" -> Token.WAITING;

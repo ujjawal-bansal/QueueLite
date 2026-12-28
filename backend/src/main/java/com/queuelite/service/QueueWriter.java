@@ -36,11 +36,13 @@ public class QueueWriter {
     private final ClinicService clinics;
     private final int dailyRemoteLimit;
     private final int dailyLimit;
+    private final StaffAudit audit;
 
-    public QueueWriter(JdbcClient db, TokenRepository tokens, QueueService queue, ClinicService clinics,
+    public QueueWriter(JdbcClient db, TokenRepository tokens, QueueService queue, ClinicService clinics, StaffAudit audit,
                        @Value("${OPD_REMOTE_LIMIT:20}") int dailyRemoteLimit,
                        @Value("${OPD_DAILY_LIMIT:0}") int dailyLimit) {
         this.db = db;
+        this.audit = audit;
         this.tokens = tokens;
         this.queue = queue;
         this.clinics = clinics;
@@ -108,6 +110,7 @@ public class QueueWriter {
         db.sql("insert into opd_invites(digest,clinic_id,expires_at) values (:digest,:id,:expires)")
                 .param("digest", digest(code)).param("id", clinic.id())
                 .param("expires", expiry.atOffset(ZoneOffset.UTC)).update();
+        audit.record(clinic, "invite", null);
         return new Invitation(code, expiry);
     }
 
@@ -183,12 +186,14 @@ public class QueueWriter {
                     .param("clinic", clinic.id()).update();
             if (used != 1) throw changed();
         }
+        if (!remote) audit.record(clinic, "register", created);
         return new Receipt(created, false);
     }
 
     /** A break stops new calls. Closing intake still lets the doctor finish today's work. */
     public void policy(Clinic input, int version, String action) {
         Clinic clinic = lock(input);
+        if ("open".equals(action) || "close".equals(action)) audit.requireManager();
         if (clinic.policyVersion() != version) throw changed();
         Instant now = queue.now();
         Instant pause = clinic.pausedUntil();
@@ -205,6 +210,7 @@ public class QueueWriter {
                 where id=:id
                 """).param("day", closed).param("pause", pause == null ? null : pause.atOffset(ZoneOffset.UTC))
                 .param("id", clinic.id()).update();
+        audit.record(clinic, action, null);
     }
 
     private Token visit(List<Token> today, UUID id, Integer revision) {
@@ -230,6 +236,7 @@ public class QueueWriter {
                     || (active != null && expected.currentRevision() != null && active.revision() != expected.currentRevision()))
                 throw changed();
         }
+        audit.record(clinic, explicit == null ? "call_next" : "call_explicit", target);
         return tokens.callIn(clinic.id(), target.id(), day, now).orElseThrow(QueueWriter::changed);
     }
 
@@ -248,6 +255,7 @@ public class QueueWriter {
         var today = tokens.findForDay(clinic.id(), IstTime.today(now));
         Token visit = visit(today, id, revision);
         String previous = visit.status();
+        audit.record(clinic, action, visit);
         if ("check-in".equals(action)) {
             if (!Token.RESERVED.equals(previous)) throw changed();
             // Once a later number has already gone in, rejoin behind all currently waiting people.
