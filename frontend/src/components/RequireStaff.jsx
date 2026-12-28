@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getSession, login, recoverAccess } from '../api/queue'
-import { useParams } from 'react-router-dom'
+import { Navigate, useParams } from 'react-router-dom'
+import NamedSignIn from './NamedSignIn'
+import NamedSession from './NamedSession'
 import { Brand, Identity, Loading, Notice } from './UI'
 
 /**
  * Gates the staff dashboard. The session itself lives in an httpOnly cookie the
  * page cannot read, so the only way to know whether we are signed in is to ask.
  */
-function RequireStaff({ children }) {
+function RequireStaff({ children, managerOnly = false, namedOnly = false }) {
+  const [named, setNamed] = useState(false)
   const { slug } = useParams()
   const mountedRef = useRef(false)
   const [state, setState] = useState('checking')
@@ -21,6 +24,12 @@ function RequireStaff({ children }) {
   const [recoveryUnavailable, setRecoveryUnavailable] = useState(false)
   const [isRecovering, setIsRecovering] = useState(false)
 
+  const lock = useCallback(() => {
+    setSession(null)
+    setNamed(true)
+    setState('signed-out')
+  }, [])
+
   const check = useCallback(async () => {
     try {
       const data = await getSession()
@@ -31,6 +40,7 @@ function RequireStaff({ children }) {
       }
     } catch (reason) {
       if (mountedRef.current) {
+        setNamed(reason.namedAccess === true)
         setState(reason.status === 401 || reason.status === 403 ? 'signed-out' : 'offline')
       }
     }
@@ -58,9 +68,10 @@ function RequireStaff({ children }) {
     setError('')
 
     try {
-      await login(passcode)
+      const data = await login(passcode)
 
       if (mountedRef.current) {
+        setSession(data)
         setPasscode('')
         setState('signed-in')
       }
@@ -135,6 +146,19 @@ function RequireStaff({ children }) {
     )
 
   if (state === 'signed-in') {
+    if (
+      (namedOnly && session?.via !== 'named') ||
+      (managerOnly && session?.via === 'named' && session.role !== 'manager')
+    ) {
+      return <Navigate replace to={'/staff/' + slug} />
+    }
+    if (session?.via === 'named') {
+      return (
+        <NamedSession session={session} onLock={lock}>
+          {children}
+        </NamedSession>
+      )
+    }
     // Signed in on the break-glass code. Said on every page, every time, until
     // the passcode is actually reset - otherwise a clinic quietly runs on the
     // recovery code for months and nobody remembers it was temporary.
@@ -152,6 +176,17 @@ function RequireStaff({ children }) {
 
     return children
   }
+
+  if (named)
+    return (
+      <NamedSignIn
+        slug={slug}
+        onLogin={(data) => {
+          setSession(data)
+          setState('signed-in')
+        }}
+      />
+    )
 
   return (
     <main className="login-page">

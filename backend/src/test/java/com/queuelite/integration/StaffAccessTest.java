@@ -61,6 +61,17 @@ class StaffAccessTest extends NamedDeskBase {
         assertThat(owner.get(TEAM).text()).doesNotContain("unknown", "bad ID", PASSWORD);
     }
 
+    @Test void staleTabCannotChangeRecordsOrSignOutTheNewIdentity() {
+        Api desk = manager();
+        desk.visibleStaff(USER);
+        assertThat(desk.get(TEAM).status()).isEqualTo(401);
+        assertThat(issue(desk, "Fake Visit", "0000000000").status()).isEqualTo(401);
+        assertThat(desk.post("/api/auth/logout", null).status()).isEqualTo(401);
+        desk.visibleStaff(MANAGER);
+        assertThat(desk.get(SESSION).status()).isEqualTo(200);
+        assertThat(desk.get(CLINIC + "/queue/today").data().get("tokens").size()).isZero();
+    }
+
     @Test void oneActivationWinsAndOnlyTheFirstResponseContainsTheSecret() throws Exception {
         Api owner = manager();
         String code = create(owner);

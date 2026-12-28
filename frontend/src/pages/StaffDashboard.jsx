@@ -91,7 +91,7 @@ function validateForm(form) {
 // The session cookie can expire mid-shift; reloading re-runs the auth gate.
 function handleAuthLoss(error) {
   if (error.status === 401) {
-    window.location.reload()
+    if (!error.namedAccess) window.location.reload()
     return true
   }
 

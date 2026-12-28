@@ -158,9 +158,10 @@ public class NamedAccess {
     }
 
     @Transactional
-    public void logout(String cookie) {
+    public void logout(String cookie, String expectedUser) {
         StaffSession staff = readSession(cookie);
         if (staff == null) return;
+        if (expectedUser != null && !staff.username().equals(expectedUser)) throw StaffAudit.signedOut();
         if (db.sql("delete from staff_sessions where id=:id").param("id", staff.sessionId()).update() == 1)
             audit.event(clinics.configured(), staff, "sign_out", null, null);
     }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { getQueueToday } from '../api/queue'
+import { useStaff } from '../lib/staff'
+import { getQueueToday, getStaffReport } from '../api/queue'
 import StaffShell from '../components/StaffShell'
 import { Loading, Notice } from '../components/UI'
 import { Download } from 'lucide-react'
@@ -40,10 +41,11 @@ function matchesFilter(token, filter) {
  * The end-of-day record: every patient issued a token today, what happened to
  * them, and how long they waited.
  *
- * Reads the same endpoint the dashboard polls, so it needs no extra API and can
- * never disagree with the queue it was opened from.
+ * Named mode requests a fresh authorized snapshot for each download.
  */
 function ReportPage() {
+  const named = useStaff()?.via === 'named'
+  const [exporting, setExporting] = useState(false)
   const { slug } = useParams()
   const mountedRef = useRef(false)
   const [queue, setQueue] = useState(null)
@@ -53,7 +55,7 @@ function ReportPage() {
 
   const load = useCallback(async () => {
     try {
-      const data = await getQueueToday(slug)
+      const data = named ? await getStaffReport(slug) : await getQueueToday(slug)
 
       if (mountedRef.current) {
         setQueue(data)
@@ -63,7 +65,7 @@ function ReportPage() {
       if (mountedRef.current) {
         // The session can lapse mid-shift; reloading re-runs the auth gate.
         if (error.status === 401) {
-          window.location.reload()
+          if (!error.namedAccess) window.location.reload()
           return
         }
 
@@ -74,7 +76,7 @@ function ReportPage() {
         setIsLoading(false)
       }
     }
-  }, [slug])
+  }, [slug, named])
 
   useEffect(() => {
     mountedRef.current = true
@@ -97,8 +99,24 @@ function ReportPage() {
     [tokens, filter],
   )
 
-  function handleExport() {
-    const blob = new Blob([toCsv(tokens)], { type: 'text/csv;charset=utf-8;' })
+  async function handleExport() {
+    let rows = tokens
+    if (named) {
+      setExporting(true)
+      try {
+        const data = await getStaffReport(slug, true)
+        if (!mountedRef.current) return
+        setQueue(data)
+        setLoadError('')
+        rows = [...data.tokens].sort((a, b) => a.token_number - b.token_number)
+      } catch (error) {
+        setLoadError(error.message)
+        return
+      } finally {
+        setExporting(false)
+      }
+    }
+    const blob = new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
 
@@ -238,7 +256,7 @@ function ReportPage() {
                 type="button"
                 className="export-button"
                 onClick={handleExport}
-                disabled={tokens.length === 0}
+                disabled={exporting || tokens.length === 0}
               >
                 <Download />
                 Export all as CSV

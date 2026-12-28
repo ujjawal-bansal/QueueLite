@@ -3,9 +3,7 @@ package com.queuelite.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 import com.queuelite.support.ApiTestBase;
 import com.queuelite.support.TestDatabase;
-import java.io.File;
 import java.time.Duration;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /** Opt-in browser suite. A real isolated Spring server, recording notifier and disposable database. */
@@ -23,17 +21,6 @@ class ClinicBrowserIT extends ApiTestBase {
             clock.advance(Duration.ofMinutes(2));
         }
         notifier.reset();
-        var command = new ProcessBuilder("npm","run","test:browser","--","--workers=1")
-                .directory(new File("../frontend")).redirectErrorStream(true)
-                .redirectOutput(new File("target/clinic-browser.log"));
-        command.environment().put("OPD_TEST_PORT", Integer.toString(port));
-        command.environment().put("OPD_TEST_PASSCODE", PASSCODE);
-        Process browser = command.start();
-        try {
-            assertThat(browser.waitFor(110, TimeUnit.SECONDS)).isTrue();
-            assertThat(browser.exitValue()).isZero();
-        } finally {
-            browser.destroyForcibly();
-        }
+        ClinicBrowser.run(port, PASSCODE, null);
     }
 }

@@ -6,6 +6,7 @@ import { Loading } from './components/UI'
 
 const RequireStaff = lazy(() => import('./components/RequireStaff'))
 const StaffDashboard = lazy(() => import('./pages/StaffDashboard'))
+const TeamPage = lazy(() => import('./pages/TeamPage'))
 const ReportPage = lazy(() => import('./pages/ReportPage'))
 const FollowUpsPage = lazy(() => import('./pages/FollowUpsPage'))
 const JoinPage = lazy(() => import('./pages/JoinPage'))
@@ -38,7 +39,7 @@ function Pages() {
         <Route
           path="/staff/:slug/today"
           element={
-            <RequireStaff>
+            <RequireStaff managerOnly>
               <ReportPage />
             </RequireStaff>
           }
@@ -48,6 +49,14 @@ function Pages() {
           element={
             <RequireStaff>
               <FollowUpsPage />
+            </RequireStaff>
+          }
+        />
+        <Route
+          path="/staff/:slug/team"
+          element={
+            <RequireStaff managerOnly namedOnly>
+              <TeamPage />
             </RequireStaff>
           }
         />

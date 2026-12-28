@@ -1,0 +1,138 @@
+.team-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  align-items: start;
+  gap: 20px;
+}
+.team-panel {
+  padding: clamp(16px, 2vw, 26px);
+  overflow-wrap: anywhere;
+}
+.team-panel h2,
+.team-heading,
+.team-accounts li,
+.team-accounts li > div,
+.activity-log li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.team-heading,
+.team-accounts li,
+.activity-log li {
+  justify-content: space-between;
+}
+.team-panel h2 {
+  font-size: 1.18rem;
+}
+.team-panel h2 svg {
+  color: var(--teal);
+}
+.team-panel p {
+  margin-top: 10px;
+  font-size: 0.92rem;
+}
+.team-panel form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: end;
+  margin: 22px 0;
+  padding: 16px;
+  background: var(--tint);
+  border-radius: 12px;
+}
+.team-panel form p {
+  grid-column: 1/-1;
+  font-size: 0.84rem;
+  margin: 0;
+}
+.team-panel input {
+  width: 100%;
+  min-width: 0;
+}
+.team-accounts,
+.activity-log {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+}
+.team-accounts li,
+.activity-log li {
+  padding: 15px 0;
+  border-top: 1px solid var(--border);
+}
+.team-accounts li:last-child,
+.activity-log li:last-child {
+  padding-bottom: 0;
+}
+.team-accounts li,
+.team-accounts li > div,
+.team-heading {
+  flex-wrap: wrap;
+}
+.team-accounts button,
+.team-heading button {
+  padding: 8px 12px;
+  font-size: 0.9rem;
+}
+.account-state {
+  display: inline-flex;
+  padding: 4px 10px;
+  background: #fff2d5;
+  color: #764100;
+  font-weight: 650;
+  font-size: 0.8rem;
+  border-radius: 20px;
+}
+.account-state.active {
+  color: var(--teal);
+  background: var(--tint);
+}
+.account-state.disabled {
+  background: #edf1f4;
+  color: var(--muted);
+}
+.activity-log span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.91rem;
+  margin-top: 3px;
+}
+.activity-log time {
+  flex: none;
+  text-align: right;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.setup-code {
+  display: block;
+  padding: 14px 8px;
+  border-radius: 10px;
+  color: var(--teal);
+  background: var(--tint);
+  font-size: 1.05rem;
+  text-align: center;
+  margin: 16px 0;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 860px) {
+  .team-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 480px) {
+  .team-panel form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .team-panel form p {
+    grid-row: 2;
+  }
+}
+@media print {
+  .team-grid,
+  .setup-code {
+    display: none;
+  }
+}

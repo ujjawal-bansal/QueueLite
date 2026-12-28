@@ -9,7 +9,6 @@ import com.queuelite.security.RateLimiter.Budget;
 import com.queuelite.security.StaffOnly;
 import com.queuelite.service.AuthService;
 import com.queuelite.service.NamedAccess;
-import org.springframework.web.bind.annotation.CookieValue;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -18,7 +17,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -108,8 +109,9 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    public ResponseEntity<?> logout(@CookieValue(name = AuthService.SESSION_COOKIE, required = false) String cookie) {
-        if (config.namedAccess()) named.logout(cookie);
+    public ResponseEntity<?> logout(@CookieValue(name = AuthService.SESSION_COOKIE, required = false) String cookie,
+                                    @RequestHeader(name = "X-Staff-ID", required = false) String expectedUser) {
+        if (config.namedAccess()) named.logout(cookie, expectedUser);
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, auth.clearedCookie().toString())
                 .body(ApiResponse.ok(Map.of("signed_out", true)));

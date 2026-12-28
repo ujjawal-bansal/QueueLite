@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Clock3, Copy, QrCode, UserCheck } from 'lucide-react'
 import { Confirm, Dialog } from './UI'
 import { formatClock } from '../lib/datetime'
+import { useStaff } from '../lib/staff'
 import { invitePatient } from '../api/queue'
 
 function Invitation({ invite, slug, dismiss }) {
@@ -50,6 +51,7 @@ function Invitation({ invite, slug, dismiss }) {
 }
 
 export default function ClinicControls({ queue, slug, busy, onPolicy, onAction, onError }) {
+  const reception = useStaff()?.role === 'reception'
   const [invite, setInvite] = useState(null)
   const [creating, setCreating] = useState(false)
   const [decision, setDecision] = useState(null)
@@ -101,15 +103,17 @@ export default function ClinicControls({ queue, slug, busy, onPolicy, onAction, 
           <QrCode />
           {creating ? 'Creating…' : 'Invite patient'}
         </button>
-        {[paused ? 'resume' : 'pause', closed ? 'open' : 'close'].map((action) => (
-          <button
-            key={action}
-            disabled={busy || (action === 'open' && queue.at_capacity)}
-            onClick={() => setDecision({ action, version: queue.policy_version })}
-          >
-            {options[action][0]}
-          </button>
-        ))}
+        {[paused ? 'resume' : 'pause', ...(reception ? [] : [closed ? 'open' : 'close'])].map(
+          (action) => (
+            <button
+              key={action}
+              disabled={busy || (action === 'open' && queue.at_capacity)}
+              onClick={() => setDecision({ action, version: queue.policy_version })}
+            >
+              {options[action][0]}
+            </button>
+          ),
+        )}
       </div>
       {paused && (
         <p role="status">

@@ -51,13 +51,13 @@ public class GuardInterceptor implements HandlerInterceptor {
             String cookie = sessionCookie(request);
             StaffSession session = config.namedAccess() ? named.readSession(cookie) : auth.readSession(cookie);
             if (session == null) return reject(response, 401, "Not signed in");
-            if ((rule.named() && !config.namedAccess()) || (rule.manager() && session.reception()))
-                return reject(response, 403, "Ask the clinic manager.");
             // Avoid applying an old tab's actions to a newer sign-in in the same browser.
             String expected = request.getHeader("X-Staff-ID");
             if (expected != null && !expected.equals(session.username()))
                 return reject(response, 401, "Staff account changed.");
 
+            if ((rule.named() && !config.namedAccess()) || (rule.manager() && session.reception()))
+                return reject(response, 403, "Ask the clinic manager.");
             request.setAttribute(StaffSession.REQUEST_ATTRIBUTE, session);
         }
 

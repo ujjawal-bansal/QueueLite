@@ -220,3 +220,35 @@ body:has(.workspace) dialog {
     width: 100%;
   }
 }
+.staff-identity {
+  margin-top: 18px;
+  font-size: 0.87rem;
+  overflow-wrap: anywhere;
+}
+.staff-identity strong {
+  color: var(--teal);
+}
+.staff-identity + .page-title {
+  margin-top: 8px;
+}
+@media (max-width: 1000px) {
+  .topbar .wrap:has(.manager-nav) {
+    gap: 16px;
+  }
+  .topbar nav.manager-nav {
+    gap: 16px;
+  }
+}
+@media (max-width: 760px) {
+  .topbar .wrap:has(.manager-nav) {
+    gap: 0;
+  }
+  .topbar nav.manager-nav {
+    gap: 4px;
+  }
+}
+@media (max-width: 440px) {
+  .manager-nav svg {
+    display: none;
+  }
+}

@@ -5,8 +5,9 @@ const API_BASE_URL =
   RAW_API_BASE_URL === undefined ? null : RAW_API_BASE_URL.replace(/\/+$/, '')
 
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, namedAccess = false) {
     super(message)
+    this.namedAccess = namedAccess
     this.name = 'ApiError'
     this.status = status
   }
@@ -48,11 +49,18 @@ const announceRetry = (state) => {
   retryListeners.forEach((listener) => listener(state))
 }
 
+// Keep the visible identity in memory only. A second tab can change the HTTP-only cookie.
+let visibleStaff = ''
+export function bindStaff(id) {
+  visibleStaff = id
+}
+
 async function request(path, options = {}) {
   if (API_BASE_URL === null) {
     throw new ApiError('VITE_API_BASE_URL is not set', 0)
   }
 
+  const staffAtStart = visibleStaff
   const method = (options.method || 'GET').toUpperCase()
   const {
     allowRetry = true,
@@ -76,6 +84,7 @@ async function request(path, options = {}) {
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
+          ...(staffAtStart ? { 'X-Staff-ID': staffAtStart } : {}),
           ...options.headers,
         },
         ...fetchOptions,
@@ -108,16 +117,22 @@ async function request(path, options = {}) {
     throw lastError
   }
 
+  if (response.status === 401 && staffAtStart && visibleStaff === staffAtStart)
+    window.dispatchEvent(new Event('desk-locked'))
   let result
 
   try {
     result = await response.json()
   } catch {
-    throw new ApiError('Could not read server response', response.status)
+    throw new ApiError('Could not read server response', response.status, !!staffAtStart)
   }
 
   if (!response.ok || !result || result.success === false) {
-    throw new ApiError(result?.error || 'Request failed', response.status)
+    throw new ApiError(
+      result?.error || 'Request failed',
+      response.status,
+      !!staffAtStart || result?.named_access === true,
+    )
   }
 
   // A previous-day token can still resolve. Prefer the response clock to
@@ -146,8 +161,39 @@ export function logout() {
   return request('/api/auth/logout', { method: 'POST' })
 }
 
-export function getSession() {
-  return request('/api/auth/session')
+export function getSession(options) {
+  return request('/api/auth/session', options)
+}
+
+export function namedLogin(username, passcode, code) {
+  return request(code === undefined ? '/api/auth/login' : '/api/auth/activate', {
+    method: 'POST',
+    body: JSON.stringify({ username, passcode, code }),
+  })
+}
+
+export function markActive() {
+  return request('/api/auth/active', { method: 'POST' })
+}
+
+export function getTeam(slug) {
+  return readRecords('/api/clinics/' + slug + '/staff', true)
+}
+
+export function manageStaff(slug, username, action, revision) {
+  return request('/api/clinics/' + slug + '/staff', {
+    method: 'POST',
+    body: JSON.stringify({ username, action, revision }),
+  })
+}
+
+export async function getStaffReport(slug, download = false) {
+  const path = '/api/clinics/' + slug + '/report'
+  const result = download
+    ? await request(path + '/export', { method: 'POST' })
+    : await readRecords(path, true)
+  if (!Array.isArray(result?.tokens)) throw new ApiError('Could not load the report.', 0)
+  return result
 }
 
 export function getClinic() {
