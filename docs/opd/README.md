@@ -1,10 +1,12 @@
 # QueueLite · OPD automation engineering report
 
-**14 December 2026 · Review build** · [Progress and handover](PROGRESS.md) · [Staff accounts](STAFF.md) · [Experiments and reproduction](EVALUATION.md) · [Costs, pilot and rollback](PILOT.md)
+**28 December 2026 · Review build** · [Progress and handover](PROGRESS.md) · [Staff accounts](STAFF.md) · [Experiments and reproduction](EVALUATION.md) · [Costs, pilot and rollback](PILOT.md)
 
 A person can now check whether the trip fits before giving their name or phone number, register at home through a private invitation, see a changing time range, plan the journey and check in at reception. The doctor can keep seeing people already present. In a busy synthetic day, average time waiting inside fell by 18.64 minutes. Capacity remained close to 78 completions per eight hours. The next decision is whether a clinic can make remote arrivals reliable enough without adding more work at reception.
 
-This is [PR #7](https://github.com/ujjawal-bansal/QueueLite/pull/7), a review branch based on [frontend redesign #6](https://github.com/ujjawal-bansal/QueueLite/pull/6), revision `937c7f3`. Public routes were inspected read-only. Implementation evidence comes from source, automated tests, local browser sessions and synthetic schedules. No live clinic records, real messages, paid services, deployment or pilot were used. The screenshots below show a disposable clinic with simulated people and a controlled clock.
+This is [PR #7](https://github.com/ujjawal-bansal/QueueLite/pull/7), a review branch that incorporates [frontend redesign #6](https://github.com/ujjawal-bansal/QueueLite/pull/6) and the subsequent main-branch updates through `be143b3`. Public routes were inspected read-only. Implementation evidence comes from source, automated tests, local browser sessions and synthetic schedules. No live clinic records, real messages, paid services, deployment or pilot were used. The screenshots below show a disposable clinic with simulated people and a controlled clock.
+
+**28 December integration.** Shared mode retains the optional Google allow-list. Named mode disables the shared login methods and requires an individually revocable server session. The public clinic listing keeps its 60-second cache. Live queue and registration decisions fetch current clinic policy, including after the writer acquires the clinic lock. The controller reuses the post-commit queue snapshot when available, preserving retry and arrival checks.
 
 ## What the evidence supports
 

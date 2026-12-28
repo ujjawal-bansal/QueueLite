@@ -32,6 +32,14 @@ class DailyNumberingTest extends ApiTestBase {
     }
 
     @Test
+    void issuingReusesTheAllocationReadForTheResponse() {
+        int before = tokens.todayReads();
+        assertThat(issueOne("First")).isEqualTo(1);
+        // One fresh allocation read and at most one independent reminder pass.
+        assertThat(tokens.todayReads() - before).isBetween(1, 2);
+    }
+
+    @Test
     void theFirstPatientOfTheDayIsNumberOne() {
         assertThat(issueOne("First")).isEqualTo(1);
     }

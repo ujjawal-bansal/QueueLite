@@ -124,14 +124,16 @@ Three runs per build in order base, revised, revised, base, base, revised. Each 
 
 The test counter measures `findForDay` only. It excludes other SQL including clinic resolution, locks, duplicate lookup, number lookup and reminder claims. The revised flow does 66% fewer full-list reads but took longer locally. Number allocation and duplicate checks now use focused queries. The receipt can reuse a post-commit reminder read. Serialization, validation and extra SQL carry costs. The 382 ms outlier also shows why these small samples cannot set an SLA. A later smoke run together with the browser IT also passed and recorded a registration p95 of 15.75 ms, further evidence of run-to-run variation. Next measure end-to-end percentiles with realistic database latency, key-bearing requests, opt-outs, simultaneous writes, pool wait and total SQL before tuning.
 
+**28 December integration with main.** The combined branch was tested locally with JDK 21, Node 24 and Chromium. The 70 distinct fixture cases comprise 68 existing scenarios and two new sign-in checks. The focused rerun also rechecked two of the original cases, counted only once. Shared-mode Google sign-in used a simulated callback and mocked verification. No Google account or real provider was contacted. The integration also checks that a cached clinic listing cannot mask a changed intake policy.
+
 | Check | Local result | What it exercises |
 |---|---|---|
-| Java default suite | 146 passed, none skipped | Queue arithmetic, REST, isolated Postgres, login, reporting data, follow-ups, reminder claims, migration, rollback, simulation |
+| Java default suite | 157 passed, none skipped | Queue arithmetic, REST, isolated Postgres, login, reporting data, follow-ups, reminder claims, migration, rollback, simulation |
 | Frontend unit | 54 passed | Form normalization, time handling, queue state, travel inputs and report cohorts |
-| Chromium with API fixtures | 68 passed | Offline and uncertain replies, idle lock, stale tab after a change of identity, two desks, Hindi, wide and narrow layouts, keyboard and accessibility checks |
+| Chromium with API fixtures | 70 passed | Offline and uncertain replies, idle lock, stale tab after a change of identity, two desks, Hindi, wide and narrow layouts, keyboard and accessibility checks |
 | Spring and Chromium together | 1 passed | Two independent contexts, invitation, consent, travel, pause, check-in, guarded call, completion and a measured 23-minute median. Five automated accessibility scans, a disconnected preview, mid-form pause and lost registration reply |
 | Named staff with Spring and Chromium | 1 passed | Independent manager and receptionist sessions, activation, token issuance, restricted routes, report export, activity privacy, disable and sign-out. Three automated accessibility scans and checks at 320, 390, 768, 941 and 1280 pixels |
-| Build checks | Passed | Lint, production Vite build, npm production audit with zero findings after routing dependency update |
+| Build checks | Passed | Lint and production Vite build. The 14 December npm production audit found zero issues after the routing dependency update. |
 | Separate HTTP diagnostic | Passed | 200 responses with status 201, 100 ticket responses with status 200 and one full-day read in each burst |
 
 [StaffAccessTest](../../backend/src/test/java/com/queuelite/integration/StaffAccessTest.java) verifies server-side role denials, shared login and recovery isolation, rate limiting, one winner for simultaneous setup, revision conflicts, stale-tab denial, logout, revocation on two devices, idle and absolute expiry, redaction and rollback. A synthetic constraint failure during an activity insert left zero visits. The migration was applied twice and rollback refused after activity. The [manager screenshot](staff.png) contains synthetic identities and no setup code.
@@ -139,6 +141,8 @@ The test counter measures `findForDay` only. It excludes other SQL including cli
 Targeted checks include 24 concurrent distinct creations, 12 submissions of the same key returning one new receipt and eleven replays, two desks racing on the same call, two contenders for the last slot, deferrals followed by new arrivals, cancellation, expiry, pause expiry, closing intake, midnight turnover a simultaneous restore and follow-up schedule, and refusal to erase used schema fields. [ClinicDayTest](../../backend/src/test/java/com/queuelite/integration/ClinicDayTest.java) injects a delivery failure and verifies retry after later activity. No real channel was connected. Device delivery rate, human accessibility, service recovery under a regional outage, Safari and real low-end phones remain unmeasured.
 
 The 14 December repeat of the standalone diagnostic reported p50 of 11.59 ms, p95 of 24.51 ms, 204 full-day write-path reads and a 93.59 ms burst with one full-day read. It exercises the shared mode. It excludes the optional journey preview and the additional database work of named access. These local times are diagnostic and vary across runs.
+
+A separate 28 December run after integrating main recorded a 34.62 ms median and 81.55 ms p95 per registration, with 204 full-day reads for 200 registrations. The 100-poll burst took 751.28 ms and shared one full-day read. The environment was rebuilt between these measurements. The two runs do not isolate the effect of a code change. Repeat a matched baseline on the intended infrastructure before setting a latency target.
 
 ## Reproduction
 
@@ -162,4 +166,4 @@ cd ../backend
 ./mvnw -B -Dtest=NamedBrowserIT test
 ```
 
-For a preinstalled compatible Chromium set `CHROMIUM_PATH`. The integration suite supplies its own temporary server port and signs in only to the synthetic clinic. Output is in `backend/target/clinic-browser.log` and `frontend/test-results/spring` for shared access and `backend/target/named-browser.log` and `frontend/test-results/named` for named access. For a historical comparison use a separate checkout at `937c7f3` with the same diagnostic class and test-only loopback database settings. Leave application code unchanged. Class names ending in IT are explicit runs outside the default Maven suite.
+For a preinstalled compatible Chromium set `CHROMIUM_PATH`. The integration suite supplies its own temporary server port and signs in only to the synthetic clinic. Output is in `backend/target/clinic-browser.log` and `frontend/test-results/spring` for shared access and `backend/target/named-browser.log` and `frontend/test-results/named` for named access. For a historical comparison use a separate checkout at `e248601` (the same redesign tree used as the original baseline) with the same diagnostic class and test-only loopback database settings. Leave application code unchanged. Class names ending in IT are explicit runs outside the default Maven suite.

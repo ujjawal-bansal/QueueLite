@@ -1,6 +1,6 @@
-# QueueLite handover · 14 December 2026
+# QueueLite handover · 28 December 2026
 
-**State** · Implemented on `feature/intelligent-opd-automation`, stacked on [redesign PR #6](https://github.com/ujjawal-bansal/QueueLite/pull/6) at `937c7f3`. [Automation PR #7](https://github.com/ujjawal-bansal/QueueLite/pull/7). Leave both unmerged pending review. No production rollout or clinic trial.
+**State** · [Redesign PR #6](https://github.com/ujjawal-bansal/QueueLite/pull/6) has merged. [Automation PR #7](https://github.com/ujjawal-bansal/QueueLite/pull/7) incorporates main through `be143b3` on `feature/intelligent-opd-automation`. This feature remains under review. No production rollout or clinic trial.
 
 | Phase | Outcome | Next review |
 |---|---|---|
@@ -9,9 +9,11 @@
 | Intelligent operations | [Interpretable wait windows, departure planning and evidence](EVALUATION.md). Daily report distinguishes on-site and pre-arrival time. | Measure remote misses, coverage by queue depth and physical occupancy. |
 | Advanced capabilities | Compared fixed, rolling, exponential and adaptive baselines. Deferred ML due to absence of authorized data and limited advantage over fixed pace. | Evaluate forecast errors on future weeks before considering a model. Avoid clinical features or personal identifiers. |
 | Commercial readiness | [Cost model, release gates and incident plan](PILOT.md). Per-clinic deployment retained. [Named staff access](STAFF.md) adds revocation, a manager role and transactional history. | Review read access, retention, readiness and restore gaps. Review India privacy obligations with counsel. |
-| Validation | 146 Java, 54 frontend unit, 68 fixture browser tests and three explicit ITs passed locally. Lint, build and production dependency audit passed. 72 synthetic schedules per seed, two seeds and five policies. | Check hosted CI on the PR. Run rehearsal in separate infrastructure with no live integrations before seeking pilot approval. |
+| Validation | 157 Java, 54 frontend unit, 70 distinct fixture browser tests and three explicit integration tests passed locally. Lint and build passed. The 14 December production dependency audit passed. 72 synthetic schedules per seed, two seeds and five policies. | Check hosted CI on the PR. Run rehearsal in separate infrastructure with no live integrations before seeking pilot approval. |
 
 ## Latest review
+
+On 28 December, the integration preserved shared-mode Google sign-in and separated cached clinic details from live pause and registration decisions. Regression checks cover both access modes and immediate visibility of policy changes.
 
 The [individual access rehearsal](STAFF.md) covered two devices, a one-use setup code, role limits, a real synthetic CSV export, revocation and private activity history. Shared sign-in remains the compatibility default. Named mode requires 008 and a separate manager identity. The first sign-in creates history and blocks destructive rollback.
 

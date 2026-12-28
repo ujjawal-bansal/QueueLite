@@ -2,7 +2,7 @@
 
 [Engineering report](README.md) · [Rehearsal and rollback](PILOT.md) · [Test instructions](EVALUATION.md)
 
-**Review build · 14 December 2026.** At shift change, each receptionist signs out and the next person uses their own ID. If a patient asks who moved token 12, a manager can check the operator, action, visit day and number. Disabling one account leaves the other desks working. This feature is optional and has only been tested in isolation.
+**Review build · 28 December 2026.** At shift change, each receptionist signs out and the next person uses their own ID. If a patient asks who moved token 12, a manager can check the operator, action, visit day and number. Disabling one account leaves the other desks working. This feature is optional and has only been tested in isolation.
 
 ![Manager reviewing two synthetic staff IDs and the actions taken on token 1](staff.png)
 
@@ -30,7 +30,7 @@ The API checks the session and permissions on every protected request. The brows
 java -jar target/queuelite-api.jar hash-manager
 ```
 
-3. Set `STAFF_ACCESS_MODE=named`, a unique `STAFF_MANAGER_ID` and the resulting `STAFF_MANAGER_HASH`. Keep a separate random `SESSION_SECRET` and the normal clinic settings. Choose an ID of 3–32 characters, starting with a lowercase letter and using lowercase letters, digits, dots, underscores or hyphens. Choose a new passphrase of 12–128 characters. Omit shared credentials. Avoid reusing an existing receptionist ID for the manager, as the server will reject that login. Apply identical settings to every instance. Switch browser and server together.
+3. Set `STAFF_ACCESS_MODE=named`, a unique `STAFF_MANAGER_ID` and the resulting `STAFF_MANAGER_HASH`. Keep a separate random `SESSION_SECRET` and the normal clinic settings. Choose an ID of 3–32 characters, starting with a lowercase letter and using lowercase letters, digits, dots, underscores or hyphens. Choose a new passphrase of 12–128 characters. Omit shared credentials. The optional Google allow-list is supported only for shared access. Named mode rejects Google sign-in and every legacy JWT, even when a Google client is configured. Avoid reusing an existing receptionist ID for the manager, as the server will reject that login. Apply identical settings to every instance. Switch browser and server together.
 4. At `/staff/{slug}`, verify the shared passcode, recovery code and old shared sessions cannot enter. Sign in as the manager. Open **Team**, enter a new ID, then choose **Add staff**. Verify the recipient in person and give them the one-time code privately. It is visible for two minutes and usable for 15 minutes after issue. Clear the clipboard after any copy. A lost response requires a refresh and a reset if the account already exists.
 5. On a separate device or browser profile, choose **Use a setup or reset code**, enter the ID and code, and choose a private passphrase. Issue a synthetic token. Confirm that **Report**, **Team** and registration closure are unavailable. Refresh **Team** on the manager's device and match the action to the test token. Download a synthetic CSV, confirm the export request and securely discard that file.
 6. Choose **Reset access** to revoke all of that person's sessions and replace their credentials with a new one-time code. **Disable** revokes the sessions and leaves no usable password or code. **Enable access** issues a new code. Reserve the same ID for the same person to keep history attributable. Check that the disabled desk cannot load patient records after refresh.
@@ -87,6 +87,6 @@ Events contain staff IDs, role, action, time and, where relevant, the affected a
 
 ## Rollback boundary
 
-The default `shared` mode keeps the existing passcode and optional recovery flow and does not require 008. It provides no individual history. For an unused rehearsal, stop all writers, verify the snapshot and run [rollback_008.sql](../../backend/sql/rollback_008.sql) before any 007 rollback. The script refuses to remove any staff account, session or event. Remove manager settings and use fresh secrets if returning an unused test deployment to shared mode.
+The default `shared` mode keeps the existing passcode, optional Google login and recovery flow and does not require 008. It provides no individual history. For an unused rehearsal, stop all writers, verify the snapshot and run [rollback_008.sql](../../backend/sql/rollback_008.sql) before any 007 rollback. The script refuses to remove any staff account, session or event. Remove manager settings and use fresh secrets if returning an unused test deployment to shared mode.
 
 After the first named sign-in, preserve the tables. Restrict staff access while investigating, rotate compromised credentials, reconcile recent actions and fix forward. Do not fall back silently to a shared passcode. When restoring backups, invalidate restored sessions and reconcile every disabled account and pending setup code before reopening access.

@@ -41,6 +41,8 @@ public final class AppConfig {
     private final String frontendUrl;
     private final List<String> extraAllowedOrigins;
     private final String clinicSlug;
+    private final String googleClientId;
+    private final List<String> staffGoogleEmails;
     private final String sessionSecret;
     private final String staffPasscodeHash;
     private final boolean namedAccess;
@@ -89,6 +91,17 @@ public final class AppConfig {
 
         this.clinicSlug = env.required("CLINIC_SLUG", true,
                 "the single clinic this deployment serves, e.g. sharma-clinic");
+
+        this.googleClientId = env.optional("GOOGLE_CLIENT_ID", "");
+        String emails = env.optional("STAFF_GOOGLE_EMAILS", "");
+        this.staffGoogleEmails = emails.isEmpty() ? List.of() : Arrays.stream(emails.split(",", -1))
+                .map(value -> value.trim().toLowerCase(Locale.ROOT)).distinct().toList();
+        if (googleClientId.isEmpty() != staffGoogleEmails.isEmpty()) {
+            problems.add("Set GOOGLE_CLIENT_ID and STAFF_GOOGLE_EMAILS together or leave both empty");
+        }
+        if (staffGoogleEmails.stream().anyMatch(email -> !email.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+"))) {
+            problems.add("STAFF_GOOGLE_EMAILS must contain comma-separated email addresses");
+        }
 
         this.sessionSecret = env.required("SESSION_SECRET", true,
                 "random 32+ char string; run `./mvnw -q spring-boot:run -Dspring-boot.run.arguments=generate-secrets`");
@@ -277,6 +290,10 @@ public final class AppConfig {
     public Database database() { return database; }
     public String frontendUrl() { return frontendUrl; }
     public List<String> extraAllowedOrigins() { return extraAllowedOrigins; }
+    public String googleClientId() { return googleClientId; }
+    public List<String> staffGoogleEmails() { return staffGoogleEmails; }
+    // Allow-listed Google logins issue shared-mode JWTs and cannot grant named permissions.
+    public boolean googleEnabled() { return !namedAccess && !googleClientId.isEmpty() && !staffGoogleEmails.isEmpty(); }
     public String clinicSlug() { return clinicSlug; }
     public String sessionSecret() { return sessionSecret; }
     public boolean namedAccess() { return namedAccess; }

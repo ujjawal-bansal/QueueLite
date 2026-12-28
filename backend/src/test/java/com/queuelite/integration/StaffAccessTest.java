@@ -61,6 +61,12 @@ class StaffAccessTest extends NamedDeskBase {
         assertThat(owner.get(TEAM).text()).doesNotContain("unknown", "bad ID", PASSWORD);
     }
 
+    @Test void googleCannotGrantSharedAccessInNamedMode() {
+        assertThat(api.get("/api/auth/methods").data().path("google_client_id").asText("")).isEmpty();
+        assertThat(api.post("/api/auth/google", "{}").status()).isEqualTo(404);
+        assertThat(api.get(SESSION).status()).isEqualTo(401);
+    }
+
     @Test void staleTabCannotChangeRecordsOrSignOutTheNewIdentity() {
         Api desk = manager();
         desk.visibleStaff(USER);

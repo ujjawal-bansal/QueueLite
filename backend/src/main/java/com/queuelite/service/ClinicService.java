@@ -4,6 +4,9 @@ import com.queuelite.config.AppConfig;
 import com.queuelite.exception.ApiException;
 import com.queuelite.model.Clinic;
 import com.queuelite.repository.ClinicRepository;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 
@@ -17,7 +20,12 @@ public class ClinicService {
     private final AppConfig config;
     private final ClinicRepository clinics;
 
-    public ClinicService(AppConfig config, ClinicRepository clinics) {
+    private final Clock clock;
+    private Clinic cached;
+    private Instant loadedAt;
+
+    public ClinicService(AppConfig config, ClinicRepository clinics, Clock clock) {
+        this.clock = clock;
         this.config = config;
         this.clinics = clinics;
     }
@@ -27,7 +35,22 @@ public class ClinicService {
         return clinics.findBySlug(slug);
     }
 
-    /** The clinic a request names, or 404 when it is not the one this deployment serves. */
+    // Only the public listing and identity lookups use this cache. Concurrent readers share the first
+    // successful load. Never keep a lookup failure or a missing row.
+    private synchronized Optional<Clinic> configuredRow() {
+        Instant now = clock.instant();
+        if (cached != null && !now.isBefore(loadedAt)
+                && now.isBefore(loadedAt.plus(Duration.ofMinutes(1)))) {
+            return Optional.of(cached);
+        }
+        cached = null;
+        Optional<Clinic> row = clinics.findBySlug(config.clinicSlug());
+        cached = row.orElse(null);
+        loadedAt = clock.instant();
+        return row;
+    }
+
+    /** Live operations need the current pause, intake and policy version, especially after taking the clinic lock. */
     public Clinic resolve(String slug) {
         if (!config.clinicSlug().equals(slug)) {
             throw ApiException.notFound("Clinic not found");
@@ -36,6 +59,6 @@ public class ClinicService {
     }
 
     public Clinic configured() {
-        return resolve(config.clinicSlug());
+        return configuredRow().orElseThrow(() -> ApiException.notFound("Clinic not found"));
     }
 }

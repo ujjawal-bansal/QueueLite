@@ -1,5 +1,6 @@
 package com.queuelite.filter;
 
+import com.queuelite.config.AppConfig;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -28,11 +29,21 @@ public class SecurityHeadersFilter extends OncePerRequestFilter {
             "style-src 'self' https: 'unsafe-inline'",
             "upgrade-insecure-requests");
 
+    private final boolean googleEnabled;
+    private static final String GOOGLE_CSP = CSP.replace("script-src 'self'",
+            "script-src 'self' https://accounts.google.com/gsi/client;"
+                    + "frame-src 'self' https://accounts.google.com/gsi/;"
+                    + "connect-src 'self' https://accounts.google.com/gsi/");
+
+    public SecurityHeadersFilter(AppConfig config) {
+        googleEnabled = config.googleEnabled();
+    }
+
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        response.setHeader("Content-Security-Policy", CSP);
-        response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+        response.setHeader("Content-Security-Policy", googleEnabled ? GOOGLE_CSP : CSP);
+        response.setHeader("Cross-Origin-Opener-Policy", googleEnabled ? "same-origin-allow-popups" : "same-origin");
         response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
         response.setHeader("Origin-Agent-Cluster", "?1");
         response.setHeader("Referrer-Policy", "no-referrer");

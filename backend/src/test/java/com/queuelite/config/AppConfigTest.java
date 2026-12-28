@@ -21,8 +21,25 @@ class AppConfigTest {
         assertThatThrownBy(() -> AppConfig.from(env::get)).hasMessageContaining("separate");
         env.remove("STAFF_PASSCODE_HASH");
         assertThat(AppConfig.from(env::get).namedAccess()).isTrue();
+        env.put("GOOGLE_CLIENT_ID", "fixture.apps.googleusercontent.com");
+        env.put("STAFF_GOOGLE_EMAILS", "example@gmail.com");
+        assertThat(AppConfig.from(env::get).googleEnabled()).isFalse();
         env.remove("STAFF_ACCESS_MODE");
         assertThatThrownBy(() -> AppConfig.from(env::get)).hasMessageContaining("STAFF_ACCESS_MODE");
+    }
+
+    @Test
+    void googleRequiresBothSettingsAndNormalizesTheList() {
+        var env = valid();
+        assertThat(AppConfig.from(env::get).googleEnabled()).isFalse();
+        env.put("GOOGLE_CLIENT_ID", "test.apps.googleusercontent.com");
+        assertThatThrownBy(() -> AppConfig.from(env::get)).hasMessageContaining("STAFF_GOOGLE_EMAILS");
+        env.put("STAFF_GOOGLE_EMAILS", "invalid");
+        assertThatThrownBy(() -> AppConfig.from(env::get)).hasMessageContaining("STAFF_GOOGLE_EMAILS");
+        env.put("STAFF_GOOGLE_EMAILS", " Desk@Gmail.com , second@example.org ");
+        assertThat(AppConfig.from(env::get).staffGoogleEmails()).containsExactly("desk@gmail.com", "second@example.org");
+        env.remove("GOOGLE_CLIENT_ID");
+        assertThatThrownBy(() -> AppConfig.from(env::get)).hasMessageContaining("GOOGLE_CLIENT_ID");
     }
 
     static Map<String, String> valid() {

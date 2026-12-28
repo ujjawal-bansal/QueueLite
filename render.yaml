@@ -29,6 +29,10 @@ services:
         value: "12"
       - key: STAFF_RECOVERY_CODE_HASH
         sync: false        # optional: the generate-recovery tool
+      - key: GOOGLE_CLIENT_ID
+        sync: false        # optional, set together with STAFF_GOOGLE_EMAILS
+      - key: STAFF_GOOGLE_EMAILS
+        sync: false        # approved staff accounts, comma-separated
       - key: REMINDER_LEAD_PATIENTS
         value: "3"
       - key: AVG_CONSULT_MINUTES
