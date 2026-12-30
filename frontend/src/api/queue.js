@@ -207,8 +207,8 @@ export async function getStaffReport(slug, download = false) {
   return result
 }
 
-export function getClinic() {
-  return request('/api/clinic')
+export function getClinic(signal) {
+  return request('/api/clinic', { signal })
 }
 
 // An explicit staff action can depend on records another desk just changed.

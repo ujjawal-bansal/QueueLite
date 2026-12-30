@@ -250,11 +250,18 @@ The routes below use `/api` as their prefix. Replace `:slug` with the configured
 3. **Frontend.** Serve the bundled UI from the API image or deploy `frontend/` to Vercel. For a separate deployment, update the API destination in [vercel.json](frontend/vercel.json) to your own backend before testing. The checked-in rewrite points to the live clinic.
 4. **Verify.** Check [API health](https://queuelite-api.onrender.com/api/health), then open `/api/clinic` and `/api/clinics/:slug/board` through the frontend host. Health checks the process alone. Confirm the expected listing, a successful board read and `queue_read_only: false` before accepting patients.
 
+### Homepage startup
+
+On [queuelite.vercel.app](https://queuelite.vercel.app/), patients can [see the public listing](frontend/docs/screens/home-during-startup.png), call the clinic, get directions or open the board while the API starts. The homepage refreshes the listing from `/api/clinic` in the background. Staff sign-in and live queue data still require the server. Other hosts and builds with a separate API origin load their own clinic from the API.
+
+When the clinic changes its public contact details, hours or slug, update the [bundled listing](frontend/src/lib/publicClinic.js) alongside the backend configuration. The [startup tests](frontend/tests/browser/home.spec.mjs) exercise a first visit, a delayed refresh, retry and a removed clinic using local files and simulated API responses.
+
 ### Troubleshooting the deployed app
 
 | What you see | What to check |
 |---|---|
-| “Opening the clinic…” | The Render service may be starting. Allow up to a minute for automatic retries, then check [health](https://queuelite.vercel.app/api/health). |
+| “Showing saved details” or “Opening the clinic…” | The Render service may be starting. Allow about a minute for automatic retries, then check [health](https://queuelite.vercel.app/api/health). |
+| “Couldn’t refresh clinic details” | The saved listing may be outdated. Use **Try again** to refresh it in place. A 404 or 410 from the API removes the listing and its links. |
 | “Clinic information is temporarily unavailable” | Check the [clinic listing](https://queuelite.vercel.app/api/clinic) through the same host. If health succeeds but the listing fails, verify the database connection, `CLINIC_SLUG` and schema version in the API environment. |
 | “Queue updates are paused” | Check the [board response](https://queuelite.vercel.app/api/clinics/dev-eye-care/board). `queue_read_only: true` indicates the compatibility mode below. A future `paused_until` is a temporary pause in calls. `registration_closed` indicates closed intake or a full day. |
 | No registration form on the homepage | Remote registration requires a private invitation from reception. The homepage links to the public board and staff sign-in. |
