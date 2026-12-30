@@ -33,6 +33,15 @@
   margin: auto;
   padding: 40px 0;
 }
+.home-status,
+.home-ticket + .notice {
+  margin-top: 16px;
+}
+.home-status {
+  color: var(--muted);
+  text-align: center;
+  font-size: 0.95rem;
+}
 .home-ticket {
   overflow: hidden;
   align-items: stretch;
