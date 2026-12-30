@@ -3,6 +3,7 @@ package com.queuelite.controller;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.queuelite.dto.ApiResponse;
 import com.queuelite.model.Clinic;
+import com.queuelite.model.StaffTeam;
 import com.queuelite.security.RateLimited;
 import com.queuelite.security.RateLimiter.Budget;
 import com.queuelite.security.StaffOnly;
@@ -35,7 +36,7 @@ public class StaffController {
 
     @GetMapping("/staff")
     @StaffOnly(named = true, manager = true)
-    public ApiResponse<NamedAccess.Team> team(@PathVariable String slug) {
+    public ApiResponse<StaffTeam> team(@PathVariable String slug) {
         return ApiResponse.ok(named.team(clinics.resolve(slug)));
     }
 

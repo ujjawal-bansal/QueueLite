@@ -310,4 +310,17 @@ public class TokenRepository {
     private static OffsetDateTime utc(Instant instant) {
         return instant.atOffset(ZoneOffset.UTC);
     }
+
+    public int countRemote(UUID clinicId, LocalDate day) {
+        return jdbc.sql("""
+                select count(*) from tokens where clinic_id=:clinic and remote and token_day=:day
+                """).param("clinic", clinicId).param("day", day).query(Integer.class).single();
+    }
+
+    public int mute(UUID clinicId, UUID id, LocalDate day) {
+        return jdbc.sql("""
+                update tokens set notify_allowed=false
+                 where clinic_id=:clinic and id=:id and token_day=:day
+                """).param("clinic", clinicId).param("id", id).param("day", day).update();
+    }
 }

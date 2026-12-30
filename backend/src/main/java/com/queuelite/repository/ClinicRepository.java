@@ -1,6 +1,9 @@
 package com.queuelite.repository;
 
 import com.queuelite.model.Clinic;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.RowMapper;
@@ -26,7 +29,7 @@ public class ClinicRepository {
                 rs.getString("closes_at"),
                 (Integer) rs.getObject("avg_consult_minutes"),
                 pause == null ? null : pause.toInstant(),
-                opd ? rs.getObject("closed_on", java.time.LocalDate.class) : null,
+                opd ? rs.getObject("closed_on", LocalDate.class) : null,
                 opd ? rs.getInt("policy_version") : null);
     };
 
@@ -41,5 +44,18 @@ public class ClinicRepository {
                 .param("slug", slug)
                 .query(CLINIC)
                 .optional();
+    }
+
+    public void lock(UUID clinicId) {
+        jdbc.sql("select id from clinics where id=:id for update")
+                .param("id", clinicId).query(UUID.class).single();
+    }
+
+    public void updatePolicy(UUID clinicId, LocalDate closed, Instant pause) {
+        jdbc.sql("""
+                update clinics set closed_on=:day, paused_until=:pause, policy_version=policy_version+1
+                where id=:id
+                """).param("day", closed).param("pause", pause == null ? null : pause.atOffset(ZoneOffset.UTC))
+                .param("id", clinicId).update();
     }
 }

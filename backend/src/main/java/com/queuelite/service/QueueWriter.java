@@ -3,6 +3,8 @@ package com.queuelite.service;
 import com.queuelite.exception.ApiException;
 import com.queuelite.model.Clinic;
 import com.queuelite.model.Token;
+import com.queuelite.repository.ClinicRepository;
+import com.queuelite.repository.InvitationRepository;
 import com.queuelite.repository.TokenRepository;
 import com.queuelite.util.IstTime;
 import java.math.BigDecimal;
@@ -11,26 +13,25 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Every decision about the order of one clinic is made under the same row lock.
- * Use the database directly here. A cached queue is for display only. Transactions
+ * Read current rows through the repositories. A cached queue is for display only. Transactions
  * finish before TokenService invalidates snapshots or contacts a provider.
  */
 @Service
 @Transactional
 public class QueueWriter {
-    private final JdbcClient db;
+    private final ClinicRepository clinicRepository;
+    private final InvitationRepository invitations;
     private final TokenRepository tokens;
     private final QueueService queue;
     private final ClinicService clinics;
@@ -38,10 +39,12 @@ public class QueueWriter {
     private final int dailyLimit;
     private final StaffAudit audit;
 
-    public QueueWriter(JdbcClient db, TokenRepository tokens, QueueService queue, ClinicService clinics, StaffAudit audit,
+    public QueueWriter(ClinicRepository clinicRepository, InvitationRepository invitations, TokenRepository tokens,
+                       QueueService queue, ClinicService clinics, StaffAudit audit,
                        @Value("${OPD_REMOTE_LIMIT:20}") int dailyRemoteLimit,
                        @Value("${OPD_DAILY_LIMIT:0}") int dailyLimit) {
-        this.db = db;
+        this.clinicRepository = clinicRepository;
+        this.invitations = invitations;
         this.audit = audit;
         this.tokens = tokens;
         this.queue = queue;
@@ -52,8 +55,7 @@ public class QueueWriter {
     }
 
     private Clinic lock(Clinic clinic) {
-        db.sql("select id from clinics where id=:id for update")
-                .param("id", clinic.id()).query(UUID.class).single();
+        clinicRepository.lock(clinic.id());
         Clinic current = clinics.resolve(clinic.slug());
         ClinicService.requireQueueUpdates(current);
         return current;
@@ -91,9 +93,7 @@ public class QueueWriter {
                 || dailyRemoteLimit <= 0) {
             throw conflict("Remote registration is closed. Contact reception.");
         }
-        int issued = db.sql("""
-                select count(*) from tokens where clinic_id=:clinic and remote and token_day=:day
-                """).param("clinic", clinic.id()).param("day", IstTime.today(now)).query(Integer.class).single();
+        int issued = tokens.countRemote(clinic.id(), IstTime.today(now));
         if (issued >= dailyRemoteLimit) throw conflict("Remote limit reached. Contact reception.");
     }
 
@@ -103,15 +103,12 @@ public class QueueWriter {
         remoteOpen(clinic, now);
         if (dailyLimit > 0 && full(tokens.lastNumber(clinic.id(), IstTime.today(now))))
             throw conflict("Daily capacity reached. Contact reception.");
-        db.sql("delete from opd_invites where clinic_id=:id and expires_at<=:now")
-                .param("id", clinic.id()).param("now", now.atOffset(ZoneOffset.UTC)).update();
+        invitations.deleteExpired(clinic.id(), now);
         Instant closing = IstTime.instantToday(clinic.closesAt(), now);
         Instant expiry = now.plusSeconds(900);
         if (closing.isBefore(expiry)) expiry = closing;
         UUID code = UUID.randomUUID();
-        db.sql("insert into opd_invites(digest,clinic_id,expires_at) values (:digest,:id,:expires)")
-                .param("digest", digest(code)).param("id", clinic.id())
-                .param("expires", expiry.atOffset(ZoneOffset.UTC)).update();
+        invitations.create(clinic.id(), digest(code), expiry);
         audit.record(clinic, "invite", null);
         return new Invitation(code, expiry);
     }
@@ -126,13 +123,8 @@ public class QueueWriter {
     public JourneyPreview preview(Clinic clinic, UUID code) {
         ClinicService.requireQueueUpdates(clinic);
         Instant now = queue.now();
-        Instant expiry = db.sql("""
-                select expires_at from opd_invites
-                where clinic_id=:clinic and digest=:digest and token_id is null and expires_at>:now
-                """).param("clinic", clinic.id()).param("digest", digest(code))
-                .param("now", now.atOffset(ZoneOffset.UTC))
-                .query((row, i) -> row.getTimestamp("expires_at").toInstant())
-                .optional().orElseThrow(() -> conflict("This link is unavailable. Contact reception."));
+        Instant expiry = invitations.unusedExpiry(clinic.id(), digest(code), now)
+                .orElseThrow(() -> conflict("This link is unavailable. Contact reception."));
         remoteOpen(clinic, now);
         if (dailyLimit > 0 && full(tokens.lastNumber(clinic.id(), IstTime.today(now))))
             throw conflict("Daily capacity reached. Contact reception.");
@@ -156,11 +148,7 @@ public class QueueWriter {
         if (remote) {
             // A key alone cannot be used to retrieve a private ticket. Require the same live
             // invitation, and only allow its original key to recover a lost HTTP response.
-            var ids = db.sql("""
-                    select coalesce(token_id::text,'') from opd_invites
-                    where clinic_id=:clinic and digest=:digest and expires_at>:now
-                    """).param("clinic", clinic.id()).param("digest", digest(request.invite()))
-                    .param("now", now.atOffset(ZoneOffset.UTC)).query(String.class).list();
+            var ids = invitations.tokenIds(clinic.id(), digest(request.invite()), now);
             if (ids.isEmpty() || !ids.getFirst().equals(existing == null ? "" : existing.id().toString()))
                 throw conflict("This link is unavailable. Contact reception.");
         }
@@ -183,10 +171,7 @@ public class QueueWriter {
         Token created = tokens.insert(clinic.id(), number, request.name(), request.phone(), day, now,
                 request.key(), remote, !remote && request.notifyAllowed());
         if (remote) {
-            int used = db.sql("""
-                    update opd_invites set token_id=:token where digest=:digest and clinic_id=:clinic and token_id is null
-                    """).param("token", created.id()).param("digest", digest(request.invite()))
-                    .param("clinic", clinic.id()).update();
+            int used = invitations.consume(clinic.id(), digest(request.invite()), created.id());
             if (used != 1) throw changed();
         }
         if (!remote) audit.record(clinic, "register", created);
@@ -208,11 +193,7 @@ public class QueueWriter {
             case "open" -> closed = null;
             default -> throw ApiException.badRequest("Unknown clinic action");
         }
-        db.sql("""
-                update clinics set closed_on=:day, paused_until=:pause, policy_version=policy_version+1
-                where id=:id
-                """).param("day", closed).param("pause", pause == null ? null : pause.atOffset(ZoneOffset.UTC))
-                .param("id", clinic.id()).update();
+        clinicRepository.updatePolicy(clinic.id(), closed, pause);
         audit.record(clinic, action, null);
     }
 
@@ -245,10 +226,7 @@ public class QueueWriter {
 
     public void mute(Clinic input, UUID id) {
         Clinic clinic = lock(input);
-        int matched = db.sql("""
-                update tokens set notify_allowed=false
-                 where clinic_id=:clinic and id=:id and token_day=:day
-                """).param("clinic", clinic.id()).param("id", id).param("day", queue.today()).update();
+        int matched = tokens.mute(clinic.id(), id, queue.today());
         if (matched == 0) throw ApiException.notFound("Token not found");
     }
 

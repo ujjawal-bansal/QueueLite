@@ -65,7 +65,7 @@ The [schema](backend/sql/schema.sql) stores clinic settings in `clinics` and vis
 |---|---|
 | [Controllers](backend/src/main/java/com/queuelite/controller) | Handle HTTP requests, validate input and format responses |
 | [Services](backend/src/main/java/com/queuelite/service) | Run queue operations, authentication, follow-ups and notifications |
-| [Repositories](backend/src/main/java/com/queuelite/repository) | Execute SQL through JDBC |
+| [Repositories](backend/src/main/java/com/queuelite/repository) | Execute clinic, token, invitation, staff session and audit queries through JDBC |
 | [React pages](frontend/src/pages) and [components](frontend/src/components) | Render the clinic, staff, patient and board views |
 | [API client](frontend/src/api/queue.js) and [polling hook](frontend/src/hooks/usePublicQueue.js) | Handle requests, retries and page visibility |
 
