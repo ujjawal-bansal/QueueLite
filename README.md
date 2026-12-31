@@ -256,6 +256,14 @@ On [queuelite.vercel.app](https://queuelite.vercel.app/), patients can [see the 
 
 When the clinic changes its public contact details, hours or slug, update the [bundled listing](frontend/src/lib/publicClinic.js) alongside the backend configuration. The [startup tests](frontend/tests/browser/home.spec.mjs) exercise a first visit, a delayed refresh, retry and a removed clinic using local files and simulated API responses.
 
+### Staff sign-in after an idle period
+
+The desk displays the sign-in form immediately while it checks the session cookie. Staff can type and press **Sign In** once. An existing session opens the desk directly. A shared passcode is sent only after the API confirms the desk is signed out and uses shared access. **Cancel sign-in**, switching tabs or leaving the page cancels a pending submission. In named mode, use the staff ID form when it appears.
+
+The initial session check allows up to eight seconds per read and retries temporary connectivity failures for up to 70 seconds overall. A failed check leaves the desk locked and clears the typed passcode. Sign-in requests are never automatically retried. The [startup tests](frontend/tests/browser/staff-startup.spec.mjs) cover these cases with simulated responses.
+
+The [Docker image](Dockerfile) uses Java 21 Class Data Sharing to reduce startup work. It builds the archive with a local placeholder configuration. No clinic credentials or database access are needed to generate it. The JVM can start normally if it cannot use the archive. A sleeping host still needs time to wake up. Scheduled health checks can be delayed.
+
 ### Troubleshooting the deployed app
 
 | What you see | What to check |

@@ -37,3 +37,29 @@ jobs:
       - run: npm test
       - run: npm run lint
       - run: npm run build
+
+  cold-start:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify the production image with a local dummy configuration
+        run: |
+          docker build -t queuelite-test .
+          docker run -d --name clinic -p 127.0.0.1:3001:3001 --memory=512m --cpus=1 \
+            -e DATABASE_URL=postgresql://test:unused@127.0.0.1:1/test \
+            -e FRONTEND_URL=https://example.invalid -e CLINIC_SLUG=demo -e NOTIFIER=console \
+            -e SESSION_SECRET="$(openssl rand -hex 32)" -e STAFF_PASSCODE_HASH=unused \
+            -e JDK_JAVA_OPTIONS=-Xlog:cds=info queuelite-test
+          trap 'docker rm -f clinic' EXIT
+          for attempt in {1..60}; do
+            status=$(curl -s -o /tmp/session.json -w '%{http_code}' --max-time 2 \
+              http://127.0.0.1:3001/api/auth/session || true)
+            if [ "$status" = 401 ]; then
+              jq -e '.success == false' /tmp/session.json
+              docker logs clinic 2>&1 | grep 'Mapped dynamic region'
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs clinic
+          exit 1
