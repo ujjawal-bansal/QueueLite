@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getAuthMethods, getSession, login, recoverAccess, signInWithGoogle } from '../api/queue'
+import { getAuthMethods, readInitialSession, login, recoverAccess, signInWithGoogle } from '../api/queue'
 import GoogleSignInButton from './GoogleSignInButton'
 import { Navigate, useParams } from 'react-router-dom'
 import NamedSignIn from './NamedSignIn'
 import NamedSession from './NamedSession'
-import { Brand, Identity, Loading, Notice } from './UI'
+import { Brand, Identity, Notice } from './UI'
 
 /**
  * Gates the staff dashboard. The session itself lives in an httpOnly cookie the
@@ -15,6 +15,10 @@ function RequireStaff({ children, managerOnly = false, namedOnly = false }) {
   const { slug } = useParams()
   const mountedRef = useRef(false)
   const [state, setState] = useState('checking')
+  const [attempt, setAttempt] = useState(0)
+  const [slow, setSlow] = useState(false)
+  const initialCheck = useRef(null)
+  const queuedSignIn = useRef(null)
   const [session, setSession] = useState(null)
   const [passcode, setPasscode] = useState('')
   const [error, setError] = useState('')
@@ -35,31 +39,58 @@ function RequireStaff({ children, managerOnly = false, namedOnly = false }) {
     setState('signed-out')
   }, [])
 
-  const check = useCallback(async () => {
-    try {
-      const data = await getSession()
-
-      if (mountedRef.current) {
-        setSession(data)
-        setState('signed-in')
-      }
-    } catch (reason) {
-      if (mountedRef.current) {
-        setNamed(reason.namedAccess === true)
-        setState(reason.status === 401 || reason.status === 403 ? 'signed-out' : 'offline')
-      }
-    }
+  const cancelSignIn = useCallback(() => {
+    if (!queuedSignIn.current) return
+    queuedSignIn.current = null
+    setPasscode('')
+    setIsSubmitting(false)
   }, [])
 
   useEffect(() => {
     mountedRef.current = true
-    const checkId = window.setTimeout(check, 0)
+    const controller = new AbortController()
+    const { signal } = controller
+    const slowTimer = setTimeout(() => setSlow(true), 2000)
 
+    async function check() {
+      try {
+        const data = await readInitialSession(signal)
+        if (signal.aborted) return
+        setPasscode('')
+        setSession(data)
+        setState('signed-in')
+      } catch (reason) {
+        if (signal.aborted) return
+        const signedOut = reason.signedOut === true
+        const shared = signedOut && !reason.namedAccess
+        if (!shared) setPasscode('')
+        setNamed(signedOut && reason.namedAccess === true)
+        setState(signedOut ? 'signed-out' : 'offline')
+        return shared
+      } finally {
+        clearTimeout(slowTimer)
+        if (!signal.aborted) setSlow(false)
+      }
+    }
+
+    initialCheck.current = check()
+    function hide() {
+      if (document.hidden) cancelSignIn()
+    }
+    document.addEventListener('visibilitychange', hide)
     return () => {
       mountedRef.current = false
-      window.clearTimeout(checkId)
+      controller.abort()
+      clearTimeout(slowTimer)
+      queuedSignIn.current = null
+      document.removeEventListener('visibilitychange', hide)
     }
-  }, [check])
+  }, [attempt, cancelSignIn])
+
+  function retry() {
+    setState('checking')
+    setAttempt((value) => value + 1)
+  }
 
   // Only asked once there is a login screen to draw. If it fails the button
   // simply does not appear; the passcode is still there.
@@ -102,6 +133,7 @@ function RequireStaff({ children, managerOnly = false, namedOnly = false }) {
   async function handleSubmit(event) {
     event.preventDefault()
 
+    if (isSubmitting || isGoogleSigningIn || state === 'offline') return
     if (!passcode.trim()) {
       setError('Enter the clinic passcode')
       return
@@ -109,6 +141,21 @@ function RequireStaff({ children, managerOnly = false, namedOnly = false }) {
 
     setIsSubmitting(true)
     setError('')
+
+    // A click while connecting belongs to this check only. Never send a
+    // shared passcode over an existing session or to a named-account desk.
+    if (state === 'checking') {
+      const intent = {}
+      queuedSignIn.current = intent
+      const shared = await initialCheck.current
+      if (queuedSignIn.current !== intent) return
+      queuedSignIn.current = null
+      if (!shared || document.hidden) {
+        setIsSubmitting(false)
+        setPasscode('')
+        return
+      }
+    }
 
     try {
       const data = await login(passcode)
@@ -164,29 +211,6 @@ function RequireStaff({ children, managerOnly = false, namedOnly = false }) {
       }
     }
   }
-
-  if (state === 'checking') {
-    return (
-      <main className="login-page">
-        <Loading>Checking your session…</Loading>
-      </main>
-    )
-  }
-
-  if (state === 'offline')
-    return (
-      <main className="center-page">
-        <Brand />
-        <Notice
-          retry={() => {
-            setState('checking')
-            check()
-          }}
-        >
-          Couldn’t check your session. Check the connection before signing in.
-        </Notice>
-      </main>
-    )
 
   if (state === 'signed-in') {
     if (
@@ -245,12 +269,25 @@ function RequireStaff({ children, managerOnly = false, namedOnly = false }) {
         {!showRecovery && (
           <>
             <h2>Sign in to the front desk</h2>
+            {state === 'checking' && (
+              <p className="session-progress" role="status">
+                {isSubmitting
+                  ? 'Waiting for the clinic server. Keep this tab open to sign in.'
+                  : slow
+                    ? 'Connecting to the clinic. You can enter your passcode while the server starts.'
+                    : 'Checking your session…'}
+              </p>
+            )}
+            {state === 'offline' && (
+              <Notice retry={retry}>Couldn’t check your session. Your passcode was not sent.</Notice>
+            )}
             <form onSubmit={handleSubmit} noValidate>
               <label>
                 <span>Passcode</span>
                 <input
                   type="password"
                   value={passcode}
+                  disabled={isSubmitting || isGoogleSigningIn || state === 'offline'}
                   onChange={(event) => {
                     setPasscode(event.target.value)
                     setError('')
@@ -268,9 +305,19 @@ function RequireStaff({ children, managerOnly = false, namedOnly = false }) {
                 </p>
               ) : null}
 
-              <button type="submit" className="primary-button" disabled={isSubmitting || isGoogleSigningIn}>
-                {isSubmitting ? 'Signing in...' : 'Sign In'}
-              </button>
+              {state === 'checking' && isSubmitting ? (
+                <button type="button" className="secondary-button" onClick={cancelSignIn}>
+                  Cancel sign-in
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={isSubmitting || isGoogleSigningIn || state === 'offline'}
+                >
+                  {isSubmitting ? 'Signing in...' : 'Sign In'}
+                </button>
+              )}
             </form>
             {googleClientId && (
               <>
@@ -286,7 +333,7 @@ function RequireStaff({ children, managerOnly = false, namedOnly = false }) {
           </>
         )}
         {/* Forgetting the passcode used to be a dead end mid-clinic. */}
-        {!showRecovery ? (
+        {state === 'signed-out' && !showRecovery && (
           <button
             type="button"
             className="link-button"
@@ -298,7 +345,8 @@ function RequireStaff({ children, managerOnly = false, namedOnly = false }) {
           >
             Forgot the passcode?
           </button>
-        ) : (
+        )}
+        {showRecovery && (
           <div className="recovery-panel">
             {recoveryUnavailable ? (
               <>

@@ -139,6 +139,12 @@
 .login-card p {
   font-size: 0.96rem;
 }
+.session-progress {
+  padding: 10px 14px;
+  background: var(--tint);
+  color: var(--dark);
+  border-radius: 8px;
+}
 .login-card .form-error {
   color: var(--red);
 }

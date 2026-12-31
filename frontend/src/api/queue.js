@@ -128,11 +128,14 @@ async function request(path, options = {}) {
   }
 
   if (!response.ok || !result || result.success === false) {
-    throw new ApiError(
+    const error = new ApiError(
       result?.error || 'Request failed',
       response.status,
       !!staffAtStart || result?.named_access === true,
     )
+    // A proxy error page must never trigger a pending passcode submission.
+    error.signedOut = path === '/api/auth/session' && response.status === 401 && result?.success === false
+    throw error
   }
 
   // A previous-day token can still resolve. Prefer the response clock to
@@ -173,7 +176,35 @@ export function logout() {
 }
 
 export function getSession(options) {
-  return request('/api/auth/session', options)
+  return request('/api/auth/session', { ...options, cache: 'no-store' })
+}
+
+// The first session read can wake the server. Bound both a silent connection
+// and the overall wait, without changing the desk's periodic identity checks.
+export async function readInitialSession(signal) {
+  const deadline = Date.now() + 70000
+  for (let attempt = 0; !signal.aborted && Date.now() < deadline; attempt++) {
+    const controller = new AbortController()
+    const abort = () => controller.abort()
+    const timeout = setTimeout(abort, Math.min(8000, deadline - Date.now()))
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      const data = await getSession({ signal: controller.signal, allowRetry: false })
+      if (data?.signed_in !== true || !['passcode', 'google', 'recovery', 'named'].includes(data.via)) {
+        throw new ApiError('Invalid session response', 200)
+      }
+      return data
+    } catch (error) {
+      const retryable = controller.signal.aborted || [0, 502, 503, 504].includes(error.status)
+      if (signal.aborted || !navigator.onLine || !retryable) throw error
+    } finally {
+      clearTimeout(timeout)
+      signal.removeEventListener('abort', abort)
+    }
+    const pause = Math.min(1000 * 2 ** attempt, 5000, deadline - Date.now())
+    if (pause > 0) await wait(pause, signal)
+  }
+  throw new ApiError('Session check timed out', 0)
 }
 
 export function namedLogin(username, passcode, code) {

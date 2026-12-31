@@ -9,6 +9,7 @@ async function signIn(page, seconds) {
       json: {
         success: true,
         data: {
+          signed_in: true,
           username: 'desk.test',
           via: 'named',
           role: 'reception',
